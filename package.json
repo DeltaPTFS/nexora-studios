@@ -1,1 +1,16 @@
-{"name":"nexora-studios","version":"2.0.0","private":true}
+{
+  "name": "nexora-systems-bot",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --check index.js && node --test test/formats.test.js"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "discord.js": "14.26.0"
+  }
+}
