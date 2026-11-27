@@ -6,3 +6,6 @@ Set all 11 PRICE_* variables: PRICE_WEB, PRICE_WEB_ADVANCED, PRICE_BOT, PRICE_AP
 
 ## Google sign-in
 Create a Google Cloud OAuth web application with authorized redirect URI https://nexorastudios-official.vercel.app/api/google-auth (or SITE_URL + /api/google-auth). Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel Production and redeploy. Use Google Auth Platform testing audience and add test users before public release. Google and Discord are separate account identities; no automatic email-based merging. Google customers can check out without Discord; only Discord-authenticated eligible live purchases can grant Discord roles. Google ID tokens are checked server-side using Google's signing keys, issuer, audience, expiry, nonce, state and PKCE. Existing Discord Stripe customer metadata remains compatible. No automatic Discord linking yet.
+
+## Legal pages and Google Branding
+Public URLs: /terms and /privacy. Link these from Google Auth Platform Branding and the official homepage. Confirm public access after deploy. Before public launch, owner must review terms, refund policy, age eligibility and privacy commitments, add a verified private support email/contact and confirm retention/deletion procedures. No legal compliance or Google verification is guaranteed. Current contact form is copy-only.
