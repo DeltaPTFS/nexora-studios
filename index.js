@@ -19,11 +19,13 @@ async function getImage(i,key){
 client.on(Events.InteractionCreate,async i=>{
  if(!i.isChatInputCommand()||i.commandName!=='format')return;
  try{
- if(i.guildId!==guild||!hasFormatRole(i.member?.roles)){await i.reply({content:'You do not have the required role to use /format.',flags:MessageFlags.Ephemeral});return}
- const key=i.options.getString('template',true),publish=i.options.getBoolean('publish')===true;
- if(!formats[key]){await i.reply({content:'Unknown format.',flags:MessageFlags.Ephemeral});return}
- if(publish&&(!i.appPermissions?.has(PermissionFlagsBits.SendMessages)||!i.appPermissions?.has(PermissionFlagsBits.AttachFiles)||!i.appPermissions?.has(PermissionFlagsBits.EmbedLinks))){await i.reply({content:'The bot needs Send Messages, Attach Files and Embed Links in this channel.',flags:MessageFlags.Ephemeral});return}
+ if(i.guildId!==guild){await i.reply({content:'This command is not configured for this server.',flags:MessageFlags.Ephemeral});return}
  await i.deferReply({flags:MessageFlags.Ephemeral});
+ let member;try{member=await client.rest.get(Routes.guildMember(i.guildId,i.user.id))}catch(e){console.error('Format role lookup failed:',e.code||e.name);await i.editReply({content:'Unable to verify your Discord roles. Please retry.'});return}
+ if(!hasFormatRole(member.roles)){await i.editReply({content:'Discord did not return the required role (1575709174904389794) on your account.'});return}
+ const key=i.options.getString('template',true),publish=i.options.getBoolean('publish')===true;
+ if(!formats[key]){await i.editReply({content:'Unknown format.'});return}
+ if(publish&&(!i.appPermissions?.has(PermissionFlagsBits.SendMessages)||!i.appPermissions?.has(PermissionFlagsBits.AttachFiles)||!i.appPermissions?.has(PermissionFlagsBits.EmbedLinks))){await i.editReply({content:'The bot needs Send Messages, Attach Files and Embed Links in this channel.'});return}
  const files=await Promise.all([getImage(i,'banner'),getImage(i,'divider')]);
  const components=build(key,{banner:'attachment://'+files[0].name,divider:'attachment://'+files[1].name,origin});
  const payload={components,files,flags:MessageFlags.IsComponentsV2,allowedMentions:{parse:[]}};
