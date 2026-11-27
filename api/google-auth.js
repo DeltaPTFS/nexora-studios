@@ -10,6 +10,7 @@ async function verify(jwt,nonce){
  if(!['https://accounts.google.com','accounts.google.com'].includes(p.iss)||p.aud!==c.E.GOOGLE_CLIENT_ID||(p.azp&&p.azp!==c.E.GOOGLE_CLIENT_ID)||!Number.isFinite(p.exp)||p.exp<=Date.now()/1000||p.nonce!==nonce||typeof p.sub!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(p.sub))throw Error('Invalid identity');
  return p;
 }
+const nextPath=v=>typeof v==='string'&&v.length<6500&&(/^\/quote\?token=[A-Za-z0-9_.-]+$/.test(v)||['/cart','/cashier'].includes(v))?v:'/account';
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
  try{
@@ -18,7 +19,7 @@ module.exports=async(req,res)=>{
  const redirect=c.origin()+'/api/google-auth';
  if(req.query.start==='1'){
  const state=token(),nonce=token(),verifier=token();
- res.setHeader('Set-Cookie',c.set('nx_google_state',c.seal({state,nonce,verifier,exp:Date.now()+600000}),600));
+ res.setHeader('Set-Cookie',c.set('nx_google_state',c.seal({state,nonce,verifier,next:nextPath(req.query.next),exp:Date.now()+600000}),600));
  const q=new URLSearchParams({client_id:c.E.GOOGLE_CLIENT_ID,redirect_uri:redirect,response_type:'code',scope:'openid email profile',state,nonce,code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'select_account'});
  return res.redirect(302,'https://accounts.google.com/o/oauth2/v2/auth?'+q);
  }
@@ -30,6 +31,6 @@ module.exports=async(req,res)=>{
  const p=await verify((await r.json()).id_token,s.nonce);
  const name=typeof p.name==='string'?p.name.slice(0,100):'Google customer';
  res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal({id:'google_'+p.sub,provider:'google',name,exp:Date.now()+86400000}),86400)]);
- return res.redirect(303,'/account');
+ return res.redirect(303,nextPath(s.next));
  }catch{return c.fail(res,503,'Google sign-in temporarily unavailable')}
 };

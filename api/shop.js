@@ -17,6 +17,16 @@ const customer=async u=>{
  const p=new URLSearchParams({name:u.name,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora'});
  return (await c.stripe('/customers',p,'nexora-customer-v1-'+u.id)).id;
 };
+const CASHIER_ROLE='1575711781945475183';
+const cashier=async u=>{if(!discord(u))return false;try{return (await c.member(u.id)).roles.includes(CASHIER_ROLE)}catch{return false}};
+const quoteRows=rows=>{
+ if(!Array.isArray(rows)||!rows.length||rows.length>items.length)return null;
+ const seen=new Set(),out=[];
+ for(const row of rows){if(!row||typeof row.id!=='string'||seen.has(row.id)||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>20)return null;const i=items.find(x=>x.id===row.id);if(!i)return null;seen.add(row.id);out.push({id:i.id,quantity:row.quantity,price:i.price})}
+ return out;
+};
+const quoteFrom=token=>{if(typeof token!=='string'||token.length>6000)return null;const q=c.unseal(token);if(q?.kind!=='cashier_quote')return null;const rows=quoteRows(q.rows);if(!rows||rows.some((r,n)=>r.price!==q.rows[n].price))return null;return {...q,rows}};
+const totals=rows=>{let once=0,monthly=0;for(const r of rows){const i=items.find(x=>x.id===r.id);if(i.monthly)monthly+=r.price*r.quantity;else once+=r.price*r.quantity}return {once,monthly,total:once+monthly}};
 const safeLive=()=>c.E.STRIPE_SECRET_KEY?.startsWith('sk_test_')||c.E.STRIPE_SECRET_KEY?.startsWith('rk_test_')||c.E.ENABLE_LIVE_PAYMENTS==='true';
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
@@ -26,8 +36,20 @@ module.exports=async(req,res)=>{
  const list=await Promise.all(items.map(async i=>{try{const p=await getPrice(i);return {...i,available:!!p,amount:i.price}}catch{return {...i,available:false,amount:i.price}}}));
  return res.json(list);
  }
+ if(action==='quote'&&req.method==='GET'){
+ const q=quoteFrom(req.query.token);if(!q)return c.fail(res,400,'This quote is invalid, expired or prices changed. Ask the studio for a new link.');
+ return res.json({rows:q.rows.map(r=>({...r,name:items.find(i=>i.id===r.id).name,monthly:items.find(i=>i.id===r.id).monthly})),...totals(q.rows),expires:q.exp});
+ }
  const u=c.session(req);if(!u)return c.fail(res,401,'Sign in with Google or Discord first');
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
+ if(action==='cashier'&&req.method==='GET'){if(!await cashier(u))return c.fail(res,403,'Cashier role required. Sign in with your authorized Discord account.');return res.json({authorized:true})}
+ if(action==='cashier'&&req.method==='POST'){
+ if(!await cashier(u))return c.fail(res,403,'Cashier role required');
+ const rows=quoteRows(req.body?.rows);if(!rows)return c.fail(res,400,'Invalid order. Select products and quantities from 1 to 20.');
+ for(const r of rows){if(!await getPrice(items.find(i=>i.id===r.id)))return c.fail(res,409,'A selected product is unavailable');}
+ const exp=Date.now()+7*86400000,token=c.seal({kind:'cashier_quote',rows,exp,cashier:u.id});
+ return res.json({url:c.origin()+'/quote?token='+encodeURIComponent(token),...totals(rows),expires:exp});
+ }
  if(action==='account'&&req.method==='GET'){
  let verified=null;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.E.DISCORD_CLIENT_ROLE_ID)}catch{}
  let billing=[],billingAvailable=true;
@@ -36,7 +58,7 @@ module.exports=async(req,res)=>{
  const r=await c.stripe('/subscriptions?'+q);
  billing.push({customer:cust.id,subscriptions:r.data.map(s=>({id:s.id,status:s.status,cancelAtPeriodEnd:s.cancel_at_period_end,items:s.items.data.map(x=>({name:items.find(i=>c.E[i.env]===x.price.id)?.name||'Monthly service',amount:x.price.unit_amount,quantity:x.quantity}))}))});
  }}catch{billingAvailable=false}
- return res.json({name:u.name,provider:google(u)?'google':'discord',verified,billing,billingAvailable});
+ return res.json({name:u.name,provider:google(u)?'google':'discord',verified,billing,billingAvailable,cashier:await cashier(u)});
  }
  if(action==='portal'&&req.method==='POST'){
  const id=req.body?.customer;
@@ -49,12 +71,13 @@ module.exports=async(req,res)=>{
  if(!safeLive())return c.fail(res,503,'Live checkout is not enabled');
  if(!google(u)&&!discord(u))return c.fail(res,403,'Invalid account');
  if(discord(u)){if(!c.E.DISCORD_CLIENT_ROLE_ID)return c.fail(res,503,'Client role not configured');try{await c.member(u.id)}catch{return c.fail(res,409,'Join the Nexora Discord server before purchasing.')}}
- const ids=req.body?.items,err=items.validate(ids);
- if(err)return c.fail(res,400,err);
- const selected=ids.map(id=>items.find(i=>i.id===id)),monthly=selected.some(i=>i.monthly);
+ let rows,q=null;
+ if(req.body?.quote!==undefined){q=quoteFrom(req.body.quote);if(!q)return c.fail(res,400,'Quote is invalid or expired');rows=q.rows;}
+ else{const ids=req.body?.items,err=items.validate(ids);if(err)return c.fail(res,400,err);rows=ids.map(id=>({id,quantity:1}));}
+ const selected=rows.map(r=>items.find(i=>i.id===r.id)),monthly=selected.some(i=>i.monthly);
  const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','payment_method_types[0]':'card','automatic_tax[enabled]':'false'});
- for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]','1')}
- p.set('customer',await customer(u));
+ for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]',String(rows[n].quantity))}
+ p.set('customer',await customer(u));if(q){p.set('metadata[cashier_id]',q.cashier);p.set('metadata[order_source]','cashier_quote');}
  if(monthly){p.set('subscription_data[metadata]['+identityKey(u)+']',u.id);p.set('subscription_data[metadata][studio]','nexora')}
  const s=await c.stripe('/checkout/sessions',p);return res.json({url:s.url});
  }

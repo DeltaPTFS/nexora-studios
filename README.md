@@ -9,3 +9,6 @@ Create a Google Cloud OAuth web application with authorized redirect URI https:/
 
 ## Legal pages and Google Branding
 Public URLs: /terms and /privacy. Link these from Google Auth Platform Branding and the official homepage. Confirm public access after deploy. Before public launch, owner must review terms, refund policy, age eligibility and privacy commitments, add a verified private support email/contact and confirm retention/deletion procedures. No legal compliance or Google verification is guaranteed. Current contact form is copy-only.
+
+## Cashier mode
+/cashier is authorized on every staff API request using current Discord guild membership and role ID 1575711781945475183. This assumes the supplied ID is a Discord role, not an individual user. Customers receive signed /quote links valid seven days, with quantities and totals validated on the server using Stripe prices. Links are reusable until expiry, not single-use invoices. Customers sign in to their own accounts before payment; no card data is collected by the studio. Ordinary shop retains one project per checkout. Staff may include multiple items and quantities (1–20 each). Public support: nexorastudioscreate@gmail.com, https://discord.com/channels/1563974834831097906/1575966550316425306. The Discord channel requires server membership; no server invite was supplied.
