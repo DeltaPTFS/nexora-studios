@@ -1,5 +1,5 @@
 const {Client,Events,GatewayIntentBits,MessageFlags,PermissionFlagsBits,Routes}=require('discord.js');
-const {formats,command,build}=require('./lib/formats');
+const {formats,command,build,hasFormatRole}=require('./lib/formats');
 const token=process.env.DISCORD_BOT_TOKEN?.trim(),guild=process.env.DISCORD_GUILD_ID||'1563974834831097906',origin='https://nexorastudios-official.vercel.app';
 if(!token||!/^\d{17,22}$/.test(guild)){console.error('Set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID in the hosting environment.');process.exit(1)}
 const client=new Client({intents:[GatewayIntentBits.Guilds],allowedMentions:{parse:[],repliedUser:false}});
@@ -19,7 +19,7 @@ async function getImage(i,key){
 client.on(Events.InteractionCreate,async i=>{
  if(!i.isChatInputCommand()||i.commandName!=='format')return;
  try{
- if(i.guildId!==guild||!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)){await i.reply({content:'Only authorized Nexora server managers can use this command.',flags:MessageFlags.Ephemeral});return}
+ if(i.guildId!==guild||!hasFormatRole(i.member?.roles)){await i.reply({content:'You do not have the required role to use /format.',flags:MessageFlags.Ephemeral});return}
  const key=i.options.getString('template',true),publish=i.options.getBoolean('publish')===true;
  if(!formats[key]){await i.reply({content:'Unknown format.',flags:MessageFlags.Ephemeral});return}
  if(publish&&(!i.appPermissions?.has(PermissionFlagsBits.SendMessages)||!i.appPermissions?.has(PermissionFlagsBits.AttachFiles)||!i.appPermissions?.has(PermissionFlagsBits.EmbedLinks))){await i.reply({content:'The bot needs Send Messages, Attach Files and Embed Links in this channel.',flags:MessageFlags.Ephemeral});return}
