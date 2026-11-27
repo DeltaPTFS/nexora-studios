@@ -75,7 +75,7 @@ module.exports=async(req,res)=>{
  if(req.body?.quote!==undefined){q=quoteFrom(req.body.quote);if(!q)return c.fail(res,400,'Quote is invalid or expired');rows=q.rows;}
  else{const ids=req.body?.items,err=items.validate(ids);if(err)return c.fail(res,400,err);rows=ids.map(id=>({id,quantity:1}));}
  const selected=rows.map(r=>items.find(i=>i.id===r.id)),monthly=selected.some(i=>i.monthly);
- const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','payment_method_types[0]':'card','automatic_tax[enabled]':'false'});
+ const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','automatic_tax[enabled]':'false'});
  for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]',String(rows[n].quantity))}
  p.set('customer',await customer(u));if(q){p.set('metadata[cashier_id]',q.cashier);p.set('metadata[order_source]','cashier_quote');}
  if(monthly){p.set('subscription_data[metadata]['+identityKey(u)+']',u.id);p.set('subscription_data[metadata][studio]','nexora')}
@@ -90,5 +90,5 @@ module.exports=async(req,res)=>{
  return res.json({paid:true,verified,test:!s.livemode,amount:s.amount_total,currency:s.currency,subscription:s.mode==='subscription',provider:google(u)?'google':'discord'});
  }
  return c.fail(res,404,'Not found');
- }catch{return c.fail(res,503,'Service temporarily unavailable')}
+ }catch(e){console.error('Nexora shop failure',{action:typeof action==='string'?action.slice(0,40):'unknown',stripeStatus:e.stripeStatus||null,stripeCode:e.stripeCode||null,stripeRequestId:e.stripeRequestId||null});return c.fail(res,503,action==='checkout'?'Checkout could not start. Please retry or contact Nexora support.':'Service temporarily unavailable')}
 };
