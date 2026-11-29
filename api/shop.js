@@ -33,7 +33,7 @@ module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const action=req.query.action;
  try{
- if(action==='session'&&req.method==='GET'){const u=c.session(req);return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null});}
+ if(action==='session'&&req.method==='GET'){const u=await c.authorizedSession(req);return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null});}
  if(action==='catalog'&&req.method==='GET'){
  const list=await Promise.all(items.map(async i=>{try{const p=await getPrice(i);return {...i,available:!!p,amount:i.price}}catch{return {...i,available:false,amount:i.price}}}));
  return res.json(list);
@@ -42,7 +42,7 @@ module.exports=async(req,res)=>{
  const q=quoteFrom(req.query.token);if(!q)return c.fail(res,400,'This quote is invalid, expired or prices changed. Ask the studio for a new link.');
  return res.json({rows:q.rows.map(r=>({...r,name:items.find(i=>i.id===r.id).name,monthly:items.find(i=>i.id===r.id).monthly})),...totals(q.rows),expires:q.exp});
  }
- const u=c.session(req);if(!u)return c.fail(res,401,'Sign in with Google or Discord first');
+ const u=await c.authorizedSession(req);if(!u)return c.fail(res,401,'Sign in with Google or Discord first');
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
  if(action==='cashier'&&req.method==='GET'){if(!await cashier(u))return c.fail(res,403,'Cashier role required. Sign in with your authorized Discord account.');return res.json({authorized:true})}
  if(action==='cashier'&&req.method==='POST'){
