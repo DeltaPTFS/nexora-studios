@@ -53,7 +53,7 @@ module.exports=async(req,res)=>{
  return res.json({url:c.origin()+'/quote?token='+encodeURIComponent(token),...totals(rows),expires:exp});
  }
  if(action==='account'&&req.method==='GET'){
- let verified=null;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.E.DISCORD_CLIENT_ROLE_ID)}catch{}
+ let verified=null;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.CLIENT_ROLE_ID)}catch{}
  let billing=[],billingAvailable=true;
  try{for(const cust of await customers(u)){
  const q=new URLSearchParams({customer:cust.id,status:'all',limit:'100'});
@@ -72,7 +72,7 @@ module.exports=async(req,res)=>{
  if(action==='checkout'&&req.method==='POST'){
  if(!safeLive())return c.fail(res,503,'Live checkout is not enabled');
  if(!google(u)&&!discord(u))return c.fail(res,403,'Invalid account');
- if(discord(u)){if(!c.E.DISCORD_CLIENT_ROLE_ID)return c.fail(res,503,'Client role not configured');try{await c.member(u.id)}catch{return c.fail(res,409,'Join the Nexora Discord server before purchasing.')}}
+ if(discord(u)){if(!c.CLIENT_ROLE_ID)return c.fail(res,503,'Client role not configured');try{await c.member(u.id)}catch{return c.fail(res,409,'Join the Nexora Discord server before purchasing.')}}
  let rows,q=null;
  if(req.body?.quote!==undefined){q=quoteFrom(req.body.quote);if(!q)return c.fail(res,400,'Quote is invalid or expired');rows=q.rows;}
  else{const ids=req.body?.items,err=items.validate(ids);if(err)return c.fail(res,400,err);rows=ids.map(id=>({id,quantity:1}));}
