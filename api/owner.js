@@ -1,0 +1,59 @@
+const crypto=require('node:crypto'),c=require('../lib/common'),o=require('../lib/owner'),audit=require('../lib/discord-audit');
+const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+module.exports=async(req,res)=>{
+ res.setHeader('Cache-Control','no-store');
+ try{
+ if(!['GET','POST'].includes(req.method))return c.fail(res,405,'Method not allowed');
+ if(!o.enabled())return c.fail(res,503,'Owner workspace is not configured');
+ const u=await c.authorizedSession(req);if(!u)return c.fail(res,401,'Sign in with an eligible Discord account');
+ const owner=await o.founder(u),q=o.db(),b=req.body||{};
+ if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
+ const personal=req.query?.view==='loa'||['loa_create','loa_cancel'].includes(b.action);
+ if(personal){
+ const staff=owner||!!await require('../lib/staff').access(u);if(!staff)return c.fail(res,403,'Staff Team+ required');
+ if(req.method==='GET')return res.json({own:await q.query('SELECT id,starts,ends,reason,status,decision_note,created_at FROM nx_loa WHERE staff_id=$1 ORDER BY created_at DESC LIMIT 100',[u.id])});
+ if(!uuid(b.id))return c.fail(res,400,'Invalid request ID');
+ if(b.action==='loa_create'){
+ const reason=typeof b.reason==='string'?b.reason.trim():'';
+ if(!date(b.starts)||!date(b.ends)||b.ends<b.starts||b.starts<new Date().toISOString().slice(0,10)||Date.parse(b.ends)-Date.parse(b.starts)>366*86400000||!reason||reason.length>1000)return c.fail(res,400,'Enter valid dates and a reason (maximum 1,000 characters)');
+ const rows=await q.query("INSERT INTO nx_loa(id,staff_id,starts,ends,reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id",[b.id,u.id,b.starts,b.ends,reason]);if(!rows.length)return c.fail(res,409,'Request already submitted');
+ await audit.send('server','LOA requested',{'Staff member':u.id,'Reference':b.id},{key:'loa-create:'+b.id});return res.json({ok:true});
+ }
+ if(b.action==='loa_cancel'){const rows=await q.query("UPDATE nx_loa SET status='cancelled',decided_at=now() WHERE id=$1 AND staff_id=$2 AND status='pending' RETURNING id",[b.id,u.id]);if(!rows.length)return c.fail(res,409,'Request cannot be cancelled');return res.json({ok:true})}
+ return c.fail(res,400,'Unknown action');
+ }
+ if(!owner)return c.fail(res,403,'Founder role required');
+ if(req.method==='GET'){
+ if(req.query?.access==='1')return res.json({authorized:true});
+ const search=typeof req.query?.search==='string'?req.query.search.slice(0,100):'';
+ const accounts=await q.query("SELECT id,provider,name,first_seen,last_seen,banned_at,ban_reason FROM nx_accounts WHERE ($1='' OR id ILIKE '%'||$1||'%' OR name ILIKE '%'||$1||'%') ORDER BY last_seen DESC LIMIT 100",[search]);
+ const [stats]=await q.query("SELECT (SELECT COUNT(*)::int FROM nx_accounts) AS accounts,(SELECT COUNT(*)::int FROM nx_accounts WHERE banned_at IS NOT NULL) AS banned,(SELECT COUNT(*)::int FROM nx_loa WHERE status='pending') AS pending_loa,(SELECT COUNT(*)::int FROM nx_loa WHERE status='approved' AND current_date BETWEEN starts AND ends) AS active_loa,(SELECT COUNT(*)::int FROM nx_projects WHERE status='requested' AND test=$1) AS project_requests,(SELECT COUNT(*)::int FROM nx_staff_orders WHERE status='open' AND test=$1) AS open_orders,(SELECT COUNT(*)::int FROM nx_staff_payouts WHERE status='requested' AND test=$1) AS payout_requests",[require('../lib/staff').mode()]);
+ const loa=await q.query("SELECT l.id,l.staff_id,a.name,l.starts,l.ends,l.reason,l.status,l.decision_note,l.created_at FROM nx_loa l JOIN nx_accounts a ON a.id=l.staff_id ORDER BY (l.status='pending') DESC,l.created_at DESC LIMIT 100");
+ const events=await q.query("SELECT actor,target,action,reason,created_at FROM nx_owner_events ORDER BY id DESC LIMIT 100");
+ return res.json({name:u.name,accounts,stats,loa,events,test:require('../lib/staff').mode()});
+ }
+ if(['ban','unban'].includes(b.action)){
+ if(!o.valid(b.id)||b.id===u.id)return c.fail(res,400,'Invalid target or your own account');
+ const reason=typeof b.reason==='string'?b.reason.trim():'';
+ if(!reason||reason.length>500)return c.fail(res,400,'A reason is required (maximum 500 characters)');
+ const [target]=await q.query("SELECT a.id,a.provider,l.discord_id FROM nx_accounts a LEFT JOIN nx_discord_links l ON l.google_id=a.id WHERE a.id=$1",[b.id]);if(!target)return c.fail(res,404,'Account not found');
+ const discordId=target.provider==='discord'?target.id:target.discord_id;
+ if(discordId===u.id)return c.fail(res,403,'Cannot ban or unban your own linked account');
+ if(b.action==='ban'&&discordId){let m;try{m=await c.member(discordId)}catch(e){if(e.discordStatus!==404)return c.fail(res,503,'Cannot verify target roles; try again')}if(m?.roles?.includes(o.FOUNDER_ROLE))return c.fail(res,403,'Founder accounts are protected')}
+ const query=b.action==='ban'?"UPDATE nx_accounts SET banned_at=now(),banned_by=$2,ban_reason=$3,revoked_before=now() WHERE id=$1 AND banned_at IS NULL RETURNING id":"UPDATE nx_accounts SET banned_at=NULL,banned_by=NULL,ban_reason=NULL,revoked_before=now() WHERE id=$1 AND banned_at IS NOT NULL AND $2::text IS NOT NULL AND $3::text IS NOT NULL RETURNING id";
+ const rows=await q.query("WITH changed AS ("+query+"), event AS (INSERT INTO nx_owner_events(actor,target,action,reason) SELECT $2,id,$4,$3 FROM changed) SELECT id FROM changed",[b.id,u.id,reason,b.action]);
+ if(!rows.length)return c.fail(res,409,'Account state already changed');
+ await audit.send('server',b.action==='ban'?'Website account banned':'Website account unbanned',{'Account reference':target.provider==='discord'?target.id:audit.ref(target.id),'Founder':u.id},{key:undefined});return res.json({ok:true});
+ }
+ if(['loa_approve','loa_deny'].includes(b.action)){
+ if(!uuid(b.id))return c.fail(res,400,'Invalid LOA ID');const note=typeof b.note==='string'?b.note.trim():'';
+ if(note.length>500)return c.fail(res,400,'Decision note too long');
+ const next=b.action==='loa_approve'?'approved':'denied';
+ const rows=await q.query("WITH changed AS (UPDATE nx_loa SET status=$3,reviewer=$2,decision_note=$4,decided_at=now() WHERE id=$1 AND status='pending' AND staff_id<>$2 RETURNING staff_id), event AS (INSERT INTO nx_owner_events(actor,target,action,reason) SELECT $2,staff_id,$5,$4 FROM changed) SELECT staff_id FROM changed",[b.id,u.id,next,note,b.action]);
+ if(!rows.length)return c.fail(res,409,'Request already reviewed or belongs to you');
+ await audit.send('server','LOA '+next,{'Staff member':rows[0].staff_id,'Founder':u.id,'Reference':b.id},{key:next+':'+b.id});return res.json({ok:true});
+ }
+ return c.fail(res,400,'Unknown action');
+ }catch(e){console.error('Owner operation failed',e.code||e.name);return c.fail(res,503,'Owner service temporarily unavailable')}
+};
