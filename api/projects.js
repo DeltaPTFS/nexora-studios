@@ -31,7 +31,7 @@ module.exports=async(req,res)=>{
  const email=u.provider==='google'&&typeof u.email==='string'&&u.email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u.email)?u.email:null;
  const rows=await q.query("WITH inserted AS (INSERT INTO nx_projects(id,owner_id,email,project_name,requirements,config,quote,department,test) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9) ON CONFLICT DO NOTHING RETURNING id,email), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,'requested' FROM inserted WHERE email IS NOT NULL ON CONFLICT DO NOTHING) SELECT id FROM inserted",[b.id,u.id,email,name,requirements,JSON.stringify(b.config),JSON.stringify(quote),quote.department,test]);
  if(!rows.length){const existing=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3 AND config=$4::jsonb AND project_name=$5 AND requirements=$6',[b.id,u.id,test,JSON.stringify(b.config),name,requirements]);if(!existing.length)return c.fail(res,409,'Project reference already used with different details. Reopen builder to start a new request.');}
- await p.flush(q,b.id);return res.json({id:b.id,status:'requested'});
+ if(rows.length)await require('../lib/discord-audit').send('order','Project request received',{'Project reference':b.id,'Service':quote.service,'Estimate':require('../lib/discord-audit').money(quote.total),'Customer':u.provider==='google'?'Google account':u.id},{test,key:'request:'+b.id});await p.flush(q,b.id);return res.json({id:b.id,status:'requested'});
  }
  if(['approve','decline','retry_email'].includes(b.action)){
  if(!await reviewer(u))return c.fail(res,403,'Executive Leadership required');
@@ -40,7 +40,7 @@ module.exports=async(req,res)=>{
  if(b.action==='approve'&&b.checked!==true)return c.fail(res,400,'Confirm scope and pricing review');
  const next=b.action==='approve'?'approved':'declined';
  const rows=await q.query("WITH changed AS (UPDATE nx_projects SET status=$3,reviewer=$2,updated_at=now() WHERE id=$1 AND status='requested' AND test=$4 RETURNING id,email), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,$3 FROM changed WHERE email IS NOT NULL ON CONFLICT DO NOTHING) SELECT id FROM changed",[b.id,u.id,next,test]);
- if(!rows.length)return c.fail(res,409,'Request already reviewed');await p.flush(q,b.id);return res.json({ok:true});
+ if(!rows.length)return c.fail(res,409,'Request already reviewed');await require('../lib/discord-audit').send('order',next==='approved'?'Quote approved':'Quote declined',{'Project reference':b.id,'Reviewed by':u.id},{test,key:next+':'+b.id});await p.flush(q,b.id);return res.json({ok:true});
  }
  if(b.action==='checkout'){
  if(b.consent!==true)return c.fail(res,400,'Accept the terms and recurring charges');
