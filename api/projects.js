@@ -26,8 +26,8 @@ module.exports=async(req,res)=>{
  if(!uuid(b.id))return c.fail(res,400,'Invalid project ID');
  if(b.action==='create'){
  let quote;try{quote=cat.calculate(b.config)}catch(e){return c.fail(res,400,e.message)}
- const name=typeof b.name==='string'?b.name.trim():'',requirements=typeof b.requirements==='string'?b.requirements.trim():'';
- if(!name||name.length>120||!requirements||requirements.length>3000||b.consent!==true)return c.fail(res,400,'Enter project name, requirements and accept terms');
+ const name=(typeof b.name==='string'?b.name.trim():'')||quote.service,requirements=(typeof b.requirements==='string'?b.requirements.trim():'')||'No additional requests; use selected features.';
+ if(name.length>120||requirements.length>3000||b.consent!==true)return c.fail(res,400,'Check project field lengths and accept terms');
  const email=u.provider==='google'&&typeof u.email==='string'&&u.email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u.email)?u.email:null;
  const rows=await q.query("WITH inserted AS (INSERT INTO nx_projects(id,owner_id,email,project_name,requirements,config,quote,department,test) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9) ON CONFLICT DO NOTHING RETURNING id,email), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,'requested' FROM inserted WHERE email IS NOT NULL ON CONFLICT DO NOTHING) SELECT id FROM inserted",[b.id,u.id,email,name,requirements,JSON.stringify(b.config),JSON.stringify(quote),quote.department,test]);
  if(!rows.length){const existing=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3 AND config=$4::jsonb AND project_name=$5 AND requirements=$6',[b.id,u.id,test,JSON.stringify(b.config),name,requirements]);if(!existing.length)return c.fail(res,409,'Project reference already used with different details. Reopen builder to start a new request.');}
@@ -52,7 +52,7 @@ module.exports=async(req,res)=>{
  const [current]=await q.query('SELECT * FROM nx_projects WHERE id=$1',[row.id]);if(current.status!=='checkout_pending'||Date.now()-new Date(current.checkout_started).getTime()>20*3600000)return c.fail(res,409,'Checkout session requires staff review');
  const quote=current.quote,monthly=quote.monthly>0,key=u.provider==='google'?'account_id':'discord_id';
  const form=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/projects',client_reference_id:u.id,'metadata[studio]':'nexora','metadata[project_id]':row.id,['metadata['+key+']']:u.id,'automatic_tax[enabled]':'false',customer:await stripeCustomer(u)});
- if(monthly){form.set('subscription_data[metadata][studio]','nexora');form.set('subscription_data[metadata][project_id]',row.id);form.set('subscription_data[metadata]['+key+']',u.id)}
+ if(monthly){form.set('payment_method_types[0]','card');await require('../lib/renewals').remember(u,test);form.set('subscription_data[metadata][studio]','nexora');form.set('subscription_data[metadata][project_id]',row.id);form.set('subscription_data[metadata]['+key+']',u.id)}
  const lines=[[quote.service,quote.dev,false],['Managed hosting',quote.host,true],['Maintenance',quote.maintenance,true]].filter(x=>x[1]>0);
  lines.forEach(([name,amount,recurring],i)=>{const k='line_items['+i+']';form.set(k+'[quantity]','1');form.set(k+'[price_data][currency]','usd');form.set(k+'[price_data][unit_amount]',String(amount));form.set(k+'[price_data][product_data][name]',name);if(recurring)form.set(k+'[price_data][recurring][interval]','month')});
  const session=await c.stripe('/checkout/sessions',form,'nx-project-checkout-'+row.id);
