@@ -1,6 +1,6 @@
 const crypto=require('node:crypto'),c=require('../lib/common'),s=require('../lib/staff'),p=require('../lib/projects'),cat=require('../project-catalog');
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
-const fields='id,project_name,requirements,quote,status,test,created_at,updated_at';
+const fields='id,order_number,project_name,requirements,quote,status,test,created_at,updated_at';
 async function reviewer(u){try{const a=await s.access(u);return !!a?.review}catch{return false}}
 async function stripeCustomer(u){
  const key=u.provider==='google'?'account_id':'discord_id';
@@ -51,7 +51,12 @@ module.exports=async(req,res)=>{
  }
  if(b.action==='retry_my_email'&&uuid(b.id)){const [own]=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3',[b.id,u.id,test]);if(!own)return c.fail(res,404,'Project not found');const accepted=await p.flush(q,b.id);return res.json({ok:true,warning:accepted?'Email accepted by Resend.':'No email accepted. Check notification status.'});}
  if(!uuid(b.id))return c.fail(res,400,'Invalid project ID');
+ if(b.action==='regenerate_number'){
+ if(!p.verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required');
+ const number='NX-'+crypto.randomBytes(16).toString('hex').toUpperCase();const changed=await q.query("WITH changed AS (UPDATE nx_projects SET order_number=$4,order_number_changed_at=now() WHERE id=$1 AND owner_id=$2 AND test=$3 AND (order_number_changed_at IS NULL OR order_number_changed_at<now()-interval '1 minute') RETURNING id), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,$5 FROM changed ON CONFLICT DO NOTHING) SELECT id FROM changed",[b.id,u.id,test,number,'number_changed:'+number]);if(!changed.length)return c.fail(res,409,'Project unavailable or number recently changed. Wait one minute.');await p.flush(q,b.id);return res.json({ok:true,warning:'New private order number generated. The previous number is retired.'});
+ }
  if(b.action==='create'){
+ if(!p.verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  let quote;try{quote=cat.calculate(b.config)}catch(e){return c.fail(res,400,e.message)}
  const name=(typeof b.name==='string'?b.name.trim():'')||quote.service,requirements=(typeof b.requirements==='string'?b.requirements.trim():'')||'No additional requests; use selected features.';
  if(name.length>120||requirements.length>3000||b.consent!==true)return c.fail(res,400,'Check project field lengths and accept terms');
@@ -72,6 +77,7 @@ module.exports=async(req,res)=>{
  if(!rows.length)return c.fail(res,409,'Request already reviewed');let checkoutReady=false;if(next==='approved'){try{const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);checkoutReady=!!await prepareCheckout(q,row)}catch(e){console.error('Approved quote checkout pending',e.stripeCode||e.name)}}await require('../lib/discord-audit').send('order',next==='approved'?'Quote approved':'Quote declined',{'Project reference':b.id,'Reviewed by':u.id},{test,key:next+':'+b.id});await p.flush(q,b.id);return res.json({ok:true,checkoutReady,warning:next==='approved'&&!checkoutReady?'Quote approved, but Stripe checkout could not be prepared. Use Retry checkout.':null});
  }
  if(b.action==='checkout'){
+ if(!p.verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  if(b.consent!==true)return c.fail(res,400,'Accept the terms and recurring charges');
  const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3',[b.id,u.id,test]);if(!row||!['approved','checkout_pending'].includes(row.status))return c.fail(res,409,'Quote is not available for checkout');
  const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted. Wait for confirmation or contact support.');return res.json({url:session.url});
