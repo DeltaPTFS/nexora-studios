@@ -7,6 +7,7 @@ function button(label,fn){const b=el('button',label);b.className='button small';
 function card(p,review){const q=p.quote,a=el('article','');a.append(el('b',names[p.status]||p.status),el('h3',p.project_name),el('p',q.service),el('p','Reference: '+p.id),el('p','Development: '+money(q.dev)),el('p','Initial total: '+money(q.total)+' · Monthly: '+money(q.monthly)),el('p','Features: '+(q.selected.map(f=>f[0]).join(', ')||'Base package')),el('p',p.requirements));const actions=el('div','');actions.className='actions';
 if(review&&p.status==='requested')actions.append(button('Approve quote',()=>{if(confirm('I confirm this scope and price are feasible and approved.'))act('approve',p.id,{checked:true})}),button('Decline',()=>{if(confirm('Decline this request?'))act('decline',p.id)}));
 if(review&&['approved','checkout_pending'].includes(p.status))actions.append(button('Retry checkout',()=>act('retry_checkout',p.id)));
+if(review){const log=p.orderLog;a.append(el('p',log?.sent_at?'Discord order log delivered':'Discord order log pending'+(log?.last_error?' · '+log.last_error:'')));if(!log?.sent_at)actions.append(button('Retry order log',()=>act('retry_order_log',p.id)));}
 if(review)actions.append(button('Retry pending email',()=>act('retry_email',p.id)));
 if(!review&&['approved','checkout_pending'].includes(p.status))actions.append(button('Pay securely with Stripe',()=>{if(confirm('I accept the Terms and Privacy Policy and understand the initial and recurring charges.'))act('checkout',p.id,{consent:true})}));
 a.append(actions);return a}
