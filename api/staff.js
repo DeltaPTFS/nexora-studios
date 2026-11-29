@@ -32,16 +32,20 @@ module.exports=async(req,res)=>{
    return res.json({ok:true});
   }
   if(typeof id!=='string'||id.length>150)return c.fail(res,400,'Invalid record');
-  if(['invite_staff','retry_invite','accept_invite','decline_invite','remove_staff','leave_shared'].includes(action)){
-   const target=['invite_staff','retry_invite','remove_staff'].includes(action)?String(req.body.staffId||''):a.id;
+  if(['preview_invite','invite_staff','retry_invite','accept_invite','decline_invite','remove_staff','leave_shared'].includes(action)){
+   const target=['preview_invite','invite_staff','retry_invite','remove_staff'].includes(action)?String(req.body.staffId||''):a.id;
    if(!/^\d{15,22}$/.test(target))return c.fail(res,400,'Enter a valid Discord user ID');
-   if(action==='invite_staff'||action==='retry_invite'){
+   if(['preview_invite','invite_staff','retry_invite'].includes(action)){
     if(target===a.id)return c.fail(res,400,'You cannot invite yourself');
-    const member=await c.member(target);const eligible=await s.access({id:target,name:member.user?.username});
+    const member=await c.member(target);if(member?.user?.id!==target||member.user.bot||member.pending)return c.fail(res,403,'Invitee must be a verified human member of the Nexora server');const eligible=await s.access({id:target,name:member.user.username});
     if(!eligible||!await require('../lib/owner').check({id:target,issuedAt:Date.now()},false))return c.fail(res,403,'Invitee must be an eligible active staff member');
+    const [owned]=await q.query("SELECT category,service FROM nx_staff_orders WHERE id=$1 AND test=$2 AND assignee=$3 AND status='claimed'",[id,test,a.id]);if(!owned||!a.claims.includes(owned.category)||!eligible.claims.includes(owned.category))return c.fail(res,403,'Both staff must be authorized for this order department');
+    const username=String(member.user.username||'').slice(0,80),displayName=String(member.nick||member.user.global_name||username).slice(0,100);
+    if(action==='preview_invite')return res.json({staffId:target,username,displayName,department:owned.category});
+    if(action==='invite_staff'&&req.body.confirmedStaffId!==target)return c.fail(res,400,'Confirm the verified staff identity before sending the invitation');
     const changed=action==='retry_invite'?await q.query("UPDATE nx_staff_orders SET updated_at=now() WHERE id=$1 AND test=$3 AND assignee=$2 AND status='claimed' AND category=ANY($5::text[]) AND collaborators->>($4::text)='pending' AND updated_at<now()-interval '1 minute' RETURNING id,service",[id,a.id,test,target,eligible.claims]):await q.query("UPDATE nx_staff_orders SET collaborators=collaborators||jsonb_build_object($4::text,'pending'),updated_at=now() WHERE id=$1 AND test=$3 AND assignee=$2 AND status='claimed' AND category=ANY($5::text[]) AND NOT jsonb_exists(collaborators,$4) AND (SELECT count(*) FROM jsonb_object_keys(collaborators))<5 RETURNING id,service",[id,a.id,test,target,eligible.claims]);
     if(!changed.length)return c.fail(res,409,'Order unavailable, invite already exists, wrong department, team limit reached or retry cooldown active');
-    const log=await audit.deliver('claim','Staff invitation',{'Order reference':audit.ref(id),'Service':changed[0].service,'Invited staff':target,'Invited by':a.id},{test,invitee:target});
+    const log=await audit.deliver('claim','Staff invitation',{'Order reference':audit.ref(id),'Service':changed[0].service,'Invited staff':displayName+' (@'+username+')','Discord user ID':target,'Invited by':a.id},{test,invitee:target});
     return res.json({ok:true,warning:log.ok?'Invitation saved and Discord ping posted.':'Invitation saved. Discord ping failed: '+log.error});
    }
    let changed;
