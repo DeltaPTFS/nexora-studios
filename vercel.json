@@ -1,1 +1,13 @@
-{"framework":null,"buildCommand":null,"outputDirectory":".","installCommand":null,"cleanUrls":true}
+{
+  "framework": null,
+  "buildCommand": null,
+  "outputDirectory": ".",
+  "installCommand": null,
+  "cleanUrls": true,
+  "crons": [
+    {
+      "path": "/api/billing-cron",
+      "schedule": "0 12 * * *"
+    }
+  ]
+}
