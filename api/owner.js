@@ -23,7 +23,7 @@ module.exports=async(req,res)=>{
  if(b.action==='loa_cancel'){const rows=await q.query("UPDATE nx_loa SET status='cancelled',decided_at=now() WHERE id=$1 AND staff_id=$2 AND status='pending' RETURNING id",[b.id,u.id]);if(!rows.length)return c.fail(res,409,'Request cannot be cancelled');return res.json({ok:true})}
  return c.fail(res,400,'Unknown action');
  }
- if(!owner)return c.fail(res,403,'Founder role required');
+ if(!owner){if(u.provider)return c.fail(res,403,'Sign in with your Founder Discord account. Google sign-in does not grant staff access.');try{await c.memberForSession(u)}catch(e){return c.fail(res,503,'Discord role verification unavailable. Reconnect Discord or ask the studio to check its bot and server settings.')}return c.fail(res,403,'Founder role required');}
  if(req.method==='GET'){
  if(req.query?.access==='1')return res.json({authorized:true});
  const search=typeof req.query?.search==='string'?req.query.search.slice(0,100):'';
