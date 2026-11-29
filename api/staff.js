@@ -1,4 +1,5 @@
 const crypto=require('node:crypto'),c=require('../lib/common'),s=require('../lib/staff');
+const audit=require('../lib/discord-audit');
 const orderFields='id,service,category,quantity,paid_cents,commission_cents,status,created_at,updated_at';
 const sum="COALESCE(SUM(commission_cents),0)::int";
 module.exports=async(req,res)=>{
@@ -25,6 +26,7 @@ module.exports=async(req,res)=>{
    const amount=req.body.amount;if(!Number.isSafeInteger(amount)||amount<1||amount>100000000)return c.fail(res,400,'Enter a valid amount in cents');
    const result=await q.query("INSERT INTO nx_staff_payouts(id,staff_id,amount_cents,test) SELECT $1,$2,$3,$4 WHERE $3 <= (SELECT "+sum+" FROM nx_staff_orders WHERE assignee=$2 AND test=$4 AND status='approved')-(SELECT COALESCE(SUM(amount_cents),0) FROM nx_staff_payouts WHERE staff_id=$2 AND test=$4 AND status IN ('requested','approved','paid')) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),a.id,amount,test]);
    if(!result.length)return c.fail(res,409,'Insufficient approved earnings or an active request already exists');
+   await audit.send('deposit','Deposit requested',{'Staff member':a.id,'Amount':audit.money(amount),'Request':result[0].id},{test,key:'deposit-request:'+result[0].id});
    return res.json({ok:true});
   }
   if(typeof id!=='string'||id.length>150)return c.fail(res,400,'Invalid record');
@@ -46,6 +48,7 @@ module.exports=async(req,res)=>{
    }
   }else return c.fail(res,400,'Unknown action');
   if(!rows.length)return c.fail(res,409,'Action unavailable, already claimed or not authorized');
+  if(action.startsWith('payout_')){const [payout]=await q.query('SELECT staff_id,amount_cents,status FROM nx_staff_payouts WHERE id=$1 AND test=$2',[id,test]);await audit.send('deposit',({payout_approve:'Deposit approved',payout_reject:'Deposit rejected',payout_paid:'Simulated deposit recorded'})[action],{'Staff member':payout?.staff_id,'Amount':audit.money(payout?.amount_cents),'Reviewed by':a.id,'Request':id},{test,key:action+':'+id});}else{const [order]=await q.query('SELECT service,category,assignee,commission_cents,status FROM nx_staff_orders WHERE id=$1 AND test=$2',[id,test]);await audit.send(['claim','release'].includes(action)?'claim':'order',({claim:'Order claimed',release:'Order released',submit:'Work submitted',approve:'Work and earnings approved',hold:'Order held for review'})[action],{'Order reference':audit.ref(id),'Service':order?.service,'Department':order?.category,'Action by':a.id,'Assigned staff':order?.assignee,'Estimated commission':audit.money(order?.commission_cents)},{test,key:['claim','release'].includes(action)?undefined:action+':'+id});}
   if(['claim','release','submit','approve','hold'].includes(action)&&require('../lib/projects').enabled())try{const [order]=await q.query('SELECT project_id FROM nx_staff_orders WHERE id=$1',[id]);await require('../lib/projects').syncProject(order?.project_id)}catch(e){console.error('Project status sync pending',e.code||e.name)}
   return res.json({ok:true});
  }catch(e){console.error('Staff operation failed',e.code||e.name);return c.fail(res,503,'Staff workspace unavailable. Contact operations.')}
