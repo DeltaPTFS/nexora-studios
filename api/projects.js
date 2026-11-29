@@ -10,12 +10,37 @@ async function stripeCustomer(u){
  const form=new URLSearchParams({name:u.name,['metadata['+key+']']:u.id,'metadata[studio]':'nexora'});
  return (await c.stripe('/customers',form,'nexora-customer-v1-'+u.id)).id;
 }
+
+// Approval creates the customer-specific Stripe session; payment remains a separate customer action.
+async function prepareCheckout(q,row){
+ if(!row.test||!/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''))throw Error('Sandbox Stripe key required');
+ const previous=row.checkout_id;
+ if(previous){
+ const old=await c.stripe('/checkout/sessions/'+encodeURIComponent(previous));
+ if(old.client_reference_id!==row.owner_id||old.metadata?.project_id!==row.id||old.livemode)throw Error('Checkout ownership mismatch');
+ if(old.status==='open'&&old.url)return old;
+ if(old.status!=='expired')return null;
+ }
+ const quote=row.quote,monthly=quote.monthly>0,isGoogle=row.owner_id.startsWith('google_'),key=isGoogle?'account_id':'discord_id';
+ const owner={id:row.owner_id,provider:isGoogle?'google':undefined,name:row.project_name,email:row.email};
+ const form=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/projects',client_reference_id:row.owner_id,'metadata[studio]':'nexora','metadata[project_id]':row.id,['metadata['+key+']']:row.owner_id,'automatic_tax[enabled]':'false','payment_method_types[0]':'card',customer:await stripeCustomer(owner)});
+ if(monthly){await require('../lib/renewals').remember(owner,row.test);form.set('subscription_data[metadata][studio]','nexora');form.set('subscription_data[metadata][project_id]',row.id);form.set('subscription_data[metadata]['+key+']',row.owner_id)}
+ const lines=[[quote.service,quote.dev,false],['Managed hosting',quote.host,true],['Maintenance',quote.maintenance,true]].filter(x=>x[1]>0);
+ lines.forEach(([name,amount,recurring],i)=>{const k='line_items['+i+']';form.set(k+'[quantity]','1');form.set(k+'[price_data][currency]','usd');form.set(k+'[price_data][unit_amount]',String(amount));form.set(k+'[price_data][product_data][name]',name);if(recurring)form.set(k+'[price_data][recurring][interval]','month')});
+ const session=await c.stripe('/checkout/sessions',form,'nx-auto-checkout-v1-'+row.id+'-'+(previous||'initial'));
+ if(session.livemode||session.client_reference_id!==row.owner_id||session.metadata?.project_id!==row.id||session.amount_total!==quote.total||!session.url)throw Error('Invalid Stripe checkout');
+ const changed=await q.query("UPDATE nx_projects SET status='checkout_pending',checkout_started=now(),checkout_id=$2,checkout_url=$3,updated_at=now() WHERE id=$1 AND status IN ('approved','checkout_pending') AND checkout_id IS NOT DISTINCT FROM $4::text RETURNING id",[row.id,session.id,session.url,previous||null]);
+ if(!changed.length){const [current]=await q.query('SELECT checkout_id,status FROM nx_projects WHERE id=$1',[row.id]);if(current?.checkout_id!==session.id||current.status!=='checkout_pending')return null;}
+ return session;
+}
+
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');try{
  if(!['GET','POST'].includes(req.method))return c.fail(res,405,'Method not allowed');
  const u=await c.authorizedSession(req);if(!u)return c.fail(res,401,'Sign in first');
  if(!(u.provider==='google'&&/^google_[a-zA-Z0-9_-]{1,100}$/.test(u.id))&&!(!u.provider&&/^\d{15,22}$/.test(u.id)))return c.fail(res,403,'Invalid account');
- if(!p.enabled())return c.fail(res,503,'Project ordering is not configured yet');
+ if(!p.enabled())return c.fail(res,503,'Project ordering is not configured: '+[!s.enabled()?'NEXORA_STAFF_ENABLED':null,String(c.E.NEXORA_PROJECTS_ENABLED||'').trim().toLowerCase()!=='true'?'NEXORA_PROJECTS_ENABLED':null].filter(Boolean).join(', ')+' must be true in Production.');
+ if(!c.E.NEXORA_STAFF_DATABASE_URL)return c.fail(res,503,'Project database connection is missing. Contact Nexora support.');
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
  const q=s.db(),test=s.mode(),b=req.body||{};
  if(req.method==='GET'){
@@ -33,30 +58,20 @@ module.exports=async(req,res)=>{
  if(!rows.length){const existing=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3 AND config=$4::jsonb AND project_name=$5 AND requirements=$6',[b.id,u.id,test,JSON.stringify(b.config),name,requirements]);if(!existing.length)return c.fail(res,409,'Project reference already used with different details. Reopen builder to start a new request.');}
  if(rows.length)await require('../lib/discord-audit').send('order','Project request received',{'Project reference':b.id,'Service':quote.service,'Estimate':require('../lib/discord-audit').money(quote.total),'Customer':u.provider==='google'?'Google account':u.id},{test,key:'request:'+b.id});await p.flush(q,b.id);return res.json({id:b.id,status:'requested'});
  }
- if(['approve','decline','retry_email'].includes(b.action)){
+ if(['approve','decline','retry_email','retry_checkout'].includes(b.action)){
  if(!await reviewer(u))return c.fail(res,403,'Executive Leadership required');
  const [project]=await q.query('SELECT owner_id,status FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!project)return c.fail(res,404,'Project not found');if(project.owner_id===u.id)return c.fail(res,403,'Cannot review your own project');
  if(b.action==='retry_email'){await p.flush(q,b.id);return res.json({ok:true});}
+ if(b.action==='retry_checkout'){const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!['approved','checkout_pending'].includes(row.status))return c.fail(res,409,'Quote not awaiting payment');const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted');await p.flush(q,b.id);return res.json({ok:true,checkoutReady:true});}
  if(b.action==='approve'&&b.checked!==true)return c.fail(res,400,'Confirm scope and pricing review');
  const next=b.action==='approve'?'approved':'declined';
  const rows=await q.query("WITH changed AS (UPDATE nx_projects SET status=$3,reviewer=$2,updated_at=now() WHERE id=$1 AND status='requested' AND test=$4 RETURNING id,email), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,$3 FROM changed WHERE email IS NOT NULL ON CONFLICT DO NOTHING) SELECT id FROM changed",[b.id,u.id,next,test]);
- if(!rows.length)return c.fail(res,409,'Request already reviewed');await require('../lib/discord-audit').send('order',next==='approved'?'Quote approved':'Quote declined',{'Project reference':b.id,'Reviewed by':u.id},{test,key:next+':'+b.id});await p.flush(q,b.id);return res.json({ok:true});
+ if(!rows.length)return c.fail(res,409,'Request already reviewed');let checkoutReady=false;if(next==='approved'){try{const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);checkoutReady=!!await prepareCheckout(q,row)}catch(e){console.error('Approved quote checkout pending',e.stripeCode||e.name)}}await require('../lib/discord-audit').send('order',next==='approved'?'Quote approved':'Quote declined',{'Project reference':b.id,'Reviewed by':u.id},{test,key:next+':'+b.id});await p.flush(q,b.id);return res.json({ok:true,checkoutReady,warning:next==='approved'&&!checkoutReady?'Quote approved, but Stripe checkout could not be prepared. Use Retry checkout.':null});
  }
  if(b.action==='checkout'){
  if(b.consent!==true)return c.fail(res,400,'Accept the terms and recurring charges');
- // Custom checkout stays sandbox-only until the full lifecycle is verified.
- if(!test||!/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''))return c.fail(res,503,'Custom checkout is sandbox-only');
  const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3',[b.id,u.id,test]);if(!row||!['approved','checkout_pending'].includes(row.status))return c.fail(res,409,'Quote is not available for checkout');
- if(row.checkout_id){const existing=await c.stripe('/checkout/sessions/'+encodeURIComponent(row.checkout_id));if(existing.status==='open'&&existing.url)return res.json({url:existing.url});return c.fail(res,409,'Checkout is completed or expired. Contact support.');}
- if(row.status==='approved')await q.query("UPDATE nx_projects SET status='checkout_pending',checkout_started=now(),updated_at=now() WHERE id=$1 AND status='approved'",[row.id]);
- const [current]=await q.query('SELECT * FROM nx_projects WHERE id=$1',[row.id]);if(current.status!=='checkout_pending'||Date.now()-new Date(current.checkout_started).getTime()>20*3600000)return c.fail(res,409,'Checkout session requires staff review');
- const quote=current.quote,monthly=quote.monthly>0,key=u.provider==='google'?'account_id':'discord_id';
- const form=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/projects',client_reference_id:u.id,'metadata[studio]':'nexora','metadata[project_id]':row.id,['metadata['+key+']']:u.id,'automatic_tax[enabled]':'false',customer:await stripeCustomer(u)});
- if(monthly){form.set('payment_method_types[0]','card');await require('../lib/renewals').remember(u,test);form.set('subscription_data[metadata][studio]','nexora');form.set('subscription_data[metadata][project_id]',row.id);form.set('subscription_data[metadata]['+key+']',u.id)}
- const lines=[[quote.service,quote.dev,false],['Managed hosting',quote.host,true],['Maintenance',quote.maintenance,true]].filter(x=>x[1]>0);
- lines.forEach(([name,amount,recurring],i)=>{const k='line_items['+i+']';form.set(k+'[quantity]','1');form.set(k+'[price_data][currency]','usd');form.set(k+'[price_data][unit_amount]',String(amount));form.set(k+'[price_data][product_data][name]',name);if(recurring)form.set(k+'[price_data][recurring][interval]','month')});
- const session=await c.stripe('/checkout/sessions',form,'nx-project-checkout-'+row.id);
- await q.query("UPDATE nx_projects SET checkout_id=$2,checkout_url=$3 WHERE id=$1 AND status='checkout_pending' AND (checkout_id IS NULL OR checkout_id=$2)",[row.id,session.id,session.url]);return res.json({url:session.url});
+ const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted. Wait for confirmation or contact support.');return res.json({url:session.url});
  }
  return c.fail(res,400,'Unknown project action');
  }catch(e){console.error('Project operation failed',e.code||e.name);return c.fail(res,503,'Project service temporarily unavailable');}
