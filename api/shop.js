@@ -60,7 +60,7 @@ module.exports=async(req,res)=>{
  const r=await c.stripe('/subscriptions?'+q);
  billing.push({customer:cust.id,subscriptions:r.data.map(s=>({id:s.id,status:s.status,cancelAtPeriodEnd:s.cancel_at_period_end,items:s.items.data.map(x=>({name:items.find(i=>c.E[i.env]===x.price.id)?.name||'Monthly service',amount:x.price.unit_amount,quantity:x.quantity}))}))});
  }}catch{billingAvailable=false}
- return res.json({name:u.name,provider:google(u)?'google':'discord',verified,linkedDiscord:!!linkedDiscord,linkAvailable,billing,billingAvailable,cashier:await cashier(u)});
+ let renewals=[];if(require('../lib/renewals').enabled())try{await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));renewals=await require('@neondatabase/serverless').neon(c.E.NEXORA_STAFF_DATABASE_URL).query("SELECT subscription_id,deadline,state,amount_cents FROM nx_renewals WHERE owner_id=$1 AND test=$2 AND state IN ('grace','overdue') ORDER BY deadline LIMIT 100",[u.id,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||'')]);}catch{}return res.json({renewals,name:u.name,provider:google(u)?'google':'discord',verified,linkedDiscord:!!linkedDiscord,linkAvailable,billing,billingAvailable,cashier:await cashier(u)});
  }
  if(action==='portal'&&req.method==='POST'){
  const id=req.body?.customer;
