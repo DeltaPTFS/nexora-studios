@@ -21,7 +21,7 @@ async function botNotice(req,res){
  const [r]=p?[]:await q.query("SELECT checkout_id FROM nx_store_receipts WHERE order_number=$1 AND test=$2",[b.order,test]);
  if(!p&&!r)return c.fail(res,404,'Order not found in current environment');
  if(r&&!m.roles.includes('1575708568110501958'))return c.fail(res,403,'Founder role required for store notifications');
- const result=await require('../lib/order-notices').send(q,{kind:p?'project':'store',id:p?p.id:r.checkout_id,event:b.event,channels:b.channels,message:b.message,actor:b.actor,mode:test});
+ const result=await require('../lib/order-notices').send(q,{kind:p?'project':'store',id:p?p.id:r.checkout_id,event:b.event,channels:b.channels,message:b.message,emailFormat:b.emailFormat,actor:b.actor,mode:test});
  return res.json({ok:true,warning:result.map(x=>x.channel+': '+x.detail).join(' · ')});
  }catch(e){if(e.noticeStatus)return c.fail(res,e.noticeStatus,e.message);return c.fail(res,503,'Website notification unavailable')}
 }

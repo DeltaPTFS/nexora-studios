@@ -39,7 +39,7 @@ module.exports=async(req,res)=>{
  const logs=await Promise.all(Object.keys(audit.CHANNELS).map(async kind=>{try{return {kind,...await audit.deliver(kind,'Log connectivity test',{'Channel':kind,'Requested by':u.id,'Test reference':audit.ref(run),'Purpose':'Connectivity check only — no order, payout or claim created'},{test:true,key:'log-test:'+run})}}catch{return {kind,ok:false,error:'Audit request failed'}}}));
  return res.json({ok:logs.every(x=>x.ok),logs});
  }
- if(b.action==='send_notice'){try{const result=await require('../lib/order-notices').send(q,{kind:b.kind,id:b.id,event:b.event,channels:b.channels,message:b.message,actor:u.id});return res.json({ok:true,warning:result.map(x=>x.channel+': '+x.detail).join(' · ')})}catch(e){if(e.noticeStatus)return c.fail(res,e.noticeStatus,e.message);throw e}}
+ if(b.action==='send_notice'){try{const result=await require('../lib/order-notices').send(q,{kind:b.kind,id:b.id,event:b.event,channels:b.channels,message:b.message,emailFormat:b.emailFormat,actor:u.id});return res.json({ok:true,warning:result.map(x=>x.channel+': '+x.detail).join(' · ')})}catch(e){if(e.noticeStatus)return c.fail(res,e.noticeStatus,e.message);throw e}}
  if(['ban','unban'].includes(b.action)){
  if(!o.valid(b.id)||b.id===u.id)return c.fail(res,400,'Invalid target or your own account');
  const reason=typeof b.reason==='string'?b.reason.trim():'';

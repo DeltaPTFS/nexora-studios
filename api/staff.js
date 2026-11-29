@@ -14,13 +14,15 @@ module.exports=async(req,res)=>{
   const q=s.db(),test=s.mode(),action=req.body?.action,id=req.body?.id;
   if(req.method==='GET'){
    const open=await q.query("SELECT "+orderFields+" FROM nx_staff_orders WHERE test=$1 AND status='open' AND category=ANY($2::text[]) ORDER BY created_at LIMIT 100",[test,a.claims]);
-   const mine=await q.query("SELECT "+orderFields+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
+   const mine=await q.query("SELECT "+orderFields+",assignee,collaborators FROM nx_staff_orders WHERE test=$1 AND assignee=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
+   const shared=await q.query("SELECT "+orderFields+",assignee,collaborators FROM nx_staff_orders WHERE test=$1 AND status IN ('claimed','submitted') AND collaborators->>($2::text)='accepted' AND category=ANY($3::text[]) ORDER BY updated_at DESC LIMIT 100",[test,a.id,a.claims]);
+   const invites=await q.query("SELECT id,service,category,assignee,updated_at FROM nx_staff_orders WHERE test=$1 AND status='claimed' AND collaborators->>($2::text)='pending' AND category=ANY($3::text[]) ORDER BY updated_at DESC LIMIT 100",[test,a.id,a.claims]);
    const [balance]=await q.query("SELECT (SELECT "+sum+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 AND status IN ('claimed','submitted')) AS pending,(SELECT "+sum+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 AND status='approved') AS earned,(SELECT COALESCE(SUM(amount_cents),0)::int FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 AND status IN ('requested','approved')) AS reserved,(SELECT COALESCE(SUM(amount_cents),0)::int FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 AND status='paid') AS paid",[test,a.id]);
-   if(require('../lib/projects').enabled()){const projectIds=mine.map(x=>x.id);const briefs=await q.query("SELECT o.id,p.project_name,p.requirements,p.quote,p.id AS project_id FROM nx_staff_orders o JOIN nx_projects p ON p.id=o.project_id WHERE o.id=ANY($1::text[]) AND o.assignee=$2 AND o.test=$3",[projectIds,a.id,test]);for(const row of mine){const brief=briefs.find(x=>x.id===row.id);if(brief)Object.assign(row,brief);}}
+   if(require('../lib/projects').enabled()){const projectIds=[...mine,...shared].map(x=>x.id);const briefs=await q.query("SELECT o.id,p.project_name,p.requirements,p.quote,p.id AS project_id FROM nx_staff_orders o JOIN nx_projects p ON p.id=o.project_id WHERE o.id=ANY($1::text[]) AND (o.assignee=$2 OR o.collaborators->>($2::text)='accepted') AND o.test=$3",[projectIds,a.id,test]);for(const row of [...mine,...shared]){const brief=briefs.find(x=>x.id===row.id);if(brief)Object.assign(row,brief);}}
    const payouts=await q.query("SELECT id,amount_cents,status,created_at,updated_at FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
-   const review=a.review?await q.query("SELECT "+orderFields+",assignee,checkout_id FROM nx_staff_orders WHERE test=$1 AND status='submitted' AND assignee<>$2 ORDER BY updated_at LIMIT 100",[test,a.id]):[];
+   const review=a.review?await q.query("SELECT "+orderFields+",assignee,checkout_id FROM nx_staff_orders WHERE test=$1 AND status='submitted' AND assignee<>$2 AND COALESCE(collaborators->>($2::text),'')<>'accepted' ORDER BY updated_at LIMIT 100",[test,a.id]):[];
    const reviewPayouts=a.review?await q.query("SELECT id,staff_id,amount_cents,status,created_at FROM nx_staff_payouts WHERE test=$1 AND staff_id<>$2 AND status IN ('requested','approved') ORDER BY created_at LIMIT 100",[test,a.id]):[];
-   return res.json({name:a.name,test,claims:a.claims,canReview:a.review,open,mine,payouts,review,reviewPayouts,balance:{...balance,available:Math.max(0,balance.earned-balance.reserved-balance.paid)}});
+   return res.json({name:a.name,test,claims:a.claims,canReview:a.review,open,mine,shared,invites,payouts,review,reviewPayouts,balance:{...balance,available:Math.max(0,balance.earned-balance.reserved-balance.paid)}});
   }
   if(action==='request'){
    const amount=req.body.amount;if(!Number.isSafeInteger(amount)||amount<1||amount>100000000)return c.fail(res,400,'Enter a valid amount in cents');
@@ -30,15 +32,35 @@ module.exports=async(req,res)=>{
    return res.json({ok:true});
   }
   if(typeof id!=='string'||id.length>150)return c.fail(res,400,'Invalid record');
+  if(['invite_staff','retry_invite','accept_invite','decline_invite','remove_staff','leave_shared'].includes(action)){
+   const target=['invite_staff','retry_invite','remove_staff'].includes(action)?String(req.body.staffId||''):a.id;
+   if(!/^\d{15,22}$/.test(target))return c.fail(res,400,'Enter a valid Discord user ID');
+   if(action==='invite_staff'||action==='retry_invite'){
+    if(target===a.id)return c.fail(res,400,'You cannot invite yourself');
+    const member=await c.member(target);const eligible=await s.access({id:target,name:member.user?.username});
+    if(!eligible||!await require('../lib/owner').check({id:target,issuedAt:Date.now()},false))return c.fail(res,403,'Invitee must be an eligible active staff member');
+    const changed=action==='retry_invite'?await q.query("UPDATE nx_staff_orders SET updated_at=now() WHERE id=$1 AND test=$3 AND assignee=$2 AND status='claimed' AND category=ANY($5::text[]) AND collaborators->>($4::text)='pending' AND updated_at<now()-interval '1 minute' RETURNING id,service",[id,a.id,test,target,eligible.claims]):await q.query("UPDATE nx_staff_orders SET collaborators=collaborators||jsonb_build_object($4::text,'pending'),updated_at=now() WHERE id=$1 AND test=$3 AND assignee=$2 AND status='claimed' AND category=ANY($5::text[]) AND NOT jsonb_exists(collaborators,$4) AND (SELECT count(*) FROM jsonb_object_keys(collaborators))<5 RETURNING id,service",[id,a.id,test,target,eligible.claims]);
+    if(!changed.length)return c.fail(res,409,'Order unavailable, invite already exists, wrong department, team limit reached or retry cooldown active');
+    const log=await audit.deliver('claim','Staff invitation',{'Order reference':audit.ref(id),'Service':changed[0].service,'Invited staff':target,'Invited by':a.id},{test,invitee:target});
+    return res.json({ok:true,warning:log.ok?'Invitation saved and Discord ping posted.':'Invitation saved. Discord ping failed: '+log.error});
+   }
+   let changed;
+   if(action==='remove_staff')changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators-$4::text,updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' AND jsonb_exists(collaborators,$4) RETURNING id",[id,a.id,test,target]);
+   else if(action==='accept_invite')changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators||jsonb_build_object($2::text,'accepted'),updated_at=now() WHERE id=$1 AND test=$3 AND status='claimed' AND collaborators->>($2::text)='pending' AND category=ANY($4::text[]) RETURNING id",[id,a.id,test,a.claims]);
+   else changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators-$2::text,updated_at=now() WHERE id=$1 AND test=$3 AND status='claimed' AND collaborators->>($2::text)=$4 RETURNING id",[id,a.id,test,action==='decline_invite'?'pending':'accepted']);
+   if(!changed.length)return c.fail(res,409,'Invitation or assignment unavailable');
+   const log=await audit.deliver('claim',({'accept_invite':'Staff invitation accepted','decline_invite':'Staff invitation declined','remove_staff':'Collaborator removed','leave_shared':'Collaborator left'})[action],{'Order reference':audit.ref(id),'Staff member':target,'Action by':a.id},{test});
+   return res.json({ok:true,warning:log.ok?'Assignment updated and logged.':'Assignment updated; Discord log failed: '+log.error});
+  }
   let rows=[];
   if(action==='claim')rows=await q.query("UPDATE nx_staff_orders SET assignee=$2,status='claimed',updated_at=now() WHERE id=$1 AND test=$3 AND status='open' AND category=ANY($4::text[]) RETURNING id",[id,a.id,test,a.claims]);
-  else if(action==='release')rows=await q.query("UPDATE nx_staff_orders SET assignee=NULL,status='open',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' RETURNING id",[id,a.id,test]);
+  else if(action==='release'||action==='unclaim')rows=await q.query("UPDATE nx_staff_orders SET assignee=NULL,collaborators='{}'::jsonb,status='open',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' RETURNING id",[id,a.id,test]);
   else if(action==='submit')rows=await q.query("UPDATE nx_staff_orders SET status='submitted',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' AND category=ANY($4::text[]) RETURNING id",[id,a.id,test,a.claims]);
   else if(['approve','hold','payout_approve','payout_reject','payout_paid'].includes(action)){
    if(!a.review)return c.fail(res,403,'Reviewer role required');
    if(action==='approve'||action==='hold'){
     if(action==='approve'&&req.body.checked!==true)return c.fail(res,400,'Confirm delivery and payment/refund review');
-    rows=await q.query("UPDATE nx_staff_orders SET status=$4,reviewer=$2,updated_at=now() WHERE id=$1 AND test=$3 AND status='submitted' AND assignee<>$2 RETURNING id",[id,a.id,test,action==='approve'?'approved':'held']);
+    rows=await q.query("UPDATE nx_staff_orders SET status=$4,reviewer=$2,updated_at=now() WHERE id=$1 AND test=$3 AND status='submitted' AND assignee<>$2 AND COALESCE(collaborators->>($2::text),'')<>'accepted' RETURNING id",[id,a.id,test,action==='approve'?'approved':'held']);
    }else if(action==='payout_paid'){
     if(!test)return c.fail(res,403,'Live payout recording is disabled pending approved payroll integration');
     rows=await q.query("UPDATE nx_staff_payouts SET status='paid',reviewer=$2,payment_reference='sandbox-simulation',updated_at=now() WHERE id=$1 AND test=true AND status='approved' AND staff_id<>$2 RETURNING id",[id,a.id]);
@@ -48,8 +70,8 @@ module.exports=async(req,res)=>{
    }
   }else return c.fail(res,400,'Unknown action');
   if(!rows.length)return c.fail(res,409,'Action unavailable, already claimed or not authorized');
-  if(action.startsWith('payout_')){const [payout]=await q.query('SELECT staff_id,amount_cents,status FROM nx_staff_payouts WHERE id=$1 AND test=$2',[id,test]);await audit.send('deposit',({payout_approve:'Deposit approved',payout_reject:'Deposit rejected',payout_paid:'Simulated deposit recorded'})[action],{'Staff member':payout?.staff_id,'Amount':audit.money(payout?.amount_cents),'Reviewed by':a.id,'Request':id},{test,key:action+':'+id});}else{const [order]=await q.query('SELECT service,category,assignee,commission_cents,status FROM nx_staff_orders WHERE id=$1 AND test=$2',[id,test]);await audit.send(['claim','release'].includes(action)?'claim':'order',({claim:'Order claimed',release:'Order released',submit:'Work submitted',approve:'Work and earnings approved',hold:'Order held for review'})[action],{'Order reference':audit.ref(id),'Service':order?.service,'Department':order?.category,'Action by':a.id,'Assigned staff':order?.assignee,'Estimated commission':audit.money(order?.commission_cents)},{test,key:['claim','release'].includes(action)?undefined:action+':'+id});}
-  if(['claim','release','submit','approve','hold'].includes(action)&&require('../lib/projects').enabled())try{const [order]=await q.query('SELECT project_id,checkout_id FROM nx_staff_orders WHERE id=$1',[id]);if(order?.project_id)await require('../lib/projects').syncProject(order.project_id);else if(order?.checkout_id)await require('../lib/order-notices').automatic(q,'store',order.checkout_id)}catch(e){console.error('Project status sync pending',e.code||e.name)}
+  if(action.startsWith('payout_')){const [payout]=await q.query('SELECT staff_id,amount_cents,status FROM nx_staff_payouts WHERE id=$1 AND test=$2',[id,test]);await audit.send('deposit',({payout_approve:'Deposit approved',payout_reject:'Deposit rejected',payout_paid:'Simulated deposit recorded'})[action],{'Staff member':payout?.staff_id,'Amount':audit.money(payout?.amount_cents),'Reviewed by':a.id,'Request':id},{test,key:action+':'+id});}else{const [order]=await q.query('SELECT service,category,assignee,commission_cents,status FROM nx_staff_orders WHERE id=$1 AND test=$2',[id,test]);await audit.send(['claim','release','unclaim'].includes(action)?'claim':'order',({claim:'Order claimed',release:'Order released',unclaim:'Order unclaimed',submit:'Work submitted',approve:'Work and earnings approved',hold:'Order held for review'})[action],{'Order reference':audit.ref(id),'Service':order?.service,'Department':order?.category,'Action by':a.id,'Assigned staff':order?.assignee,'Estimated commission':audit.money(order?.commission_cents)},{test,key:['claim','release','unclaim'].includes(action)?undefined:action+':'+id});}
+  if(['claim','release','unclaim','submit','approve','hold'].includes(action)&&require('../lib/projects').enabled())try{const [order]=await q.query('SELECT project_id,checkout_id FROM nx_staff_orders WHERE id=$1',[id]);if(order?.project_id)await require('../lib/projects').syncProject(order.project_id);else if(order?.checkout_id)await require('../lib/order-notices').automatic(q,'store',order.checkout_id)}catch(e){console.error('Project status sync pending',e.code||e.name)}
   return res.json({ok:true});
  }catch(e){console.error('Staff operation failed',e.code||e.name);return c.fail(res,503,'Staff workspace unavailable. Contact operations.')}
 };
