@@ -86,8 +86,7 @@ module.exports=async(req,res)=>{
  }
  if(action==='checkout'&&req.method==='POST'){
  if(!safeLive())return c.fail(res,503,'Live checkout is not enabled');
- if(!google(u)&&!discord(u))return c.fail(res,403,'Invalid account');
- if(discord(u)){if(!c.CLIENT_ROLE_ID)return c.fail(res,503,'Client role not configured');try{await c.memberForSession(u)}catch{return c.fail(res,409,'Join the Nexora Discord server before purchasing.')}}
+ if(!require('../lib/projects').verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  let rows,q=null;
  if(req.body?.quote!==undefined){q=quoteFrom(req.body.quote);if(!q)return c.fail(res,400,'Quote is invalid or expired');rows=q.rows;}
  else{const ids=req.body?.items,err=items.validate(ids);if(err)return c.fail(res,400,err);rows=ids.map(id=>({id,quantity:1}));}
@@ -95,6 +94,7 @@ module.exports=async(req,res)=>{
  const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','automatic_tax[enabled]':'false'});
  for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]',String(rows[n].quantity))}
  p.set('customer',await customer(u));if(q){p.set('metadata[cashier_id]',q.cashier);p.set('metadata[order_source]','cashier_quote');}
+ await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));
  if(monthly){p.set('payment_method_types[0]','card');await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));p.set('subscription_data[metadata]['+identityKey(u)+']',u.id);p.set('subscription_data[metadata][studio]','nexora')}
  const s=await c.stripe('/checkout/sessions',p);return res.json({url:s.url});
  }
