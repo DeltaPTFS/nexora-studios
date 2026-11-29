@@ -13,7 +13,7 @@ async function stripeCustomer(u){
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');try{
  if(!['GET','POST'].includes(req.method))return c.fail(res,405,'Method not allowed');
- const u=c.session(req);if(!u)return c.fail(res,401,'Sign in first');
+ const u=await c.authorizedSession(req);if(!u)return c.fail(res,401,'Sign in first');
  if(!(u.provider==='google'&&/^google_[a-zA-Z0-9_-]{1,100}$/.test(u.id))&&!(!u.provider&&/^\d{15,22}$/.test(u.id)))return c.fail(res,403,'Invalid account');
  if(!p.enabled())return c.fail(res,503,'Project ordering is not configured yet');
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
