@@ -30,7 +30,7 @@ module.exports=async(req,res)=>{
  const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error('Google token request failed');
  const p=await verify((await r.json()).id_token,s.nonce);
  const name=typeof p.name==='string'?p.name.slice(0,100):'Google customer';
- res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal({id:'google_'+p.sub,provider:'google',name,exp:Date.now()+86400000}),86400)]);
+ res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal({id:'google_'+p.sub,provider:'google',name,exp:Date.now()+2592000000}),2592000)]);
  return res.redirect(303,nextPath(s.next));
  }catch{return c.fail(res,503,'Google sign-in temporarily unavailable')}
 };
