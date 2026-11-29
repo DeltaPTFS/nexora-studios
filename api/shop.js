@@ -53,14 +53,29 @@ module.exports=async(req,res)=>{
  return res.json({url:c.origin()+'/quote?token='+encodeURIComponent(token),...totals(rows),expires:exp});
  }
  if(action==='account'&&req.method==='GET'){
- let verified=null,linkedDiscord=null,linkAvailable=false;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.CLIENT_ROLE_ID)}catch{}if(google(u)&&c.E.NEXORA_DISCORD_LINK_ENABLED==='true')try{const links=require('../lib/discord-links');linkAvailable=links.enabled();linkedDiscord=await links.get(u.id);if(linkedDiscord)verified=(await c.member(linkedDiscord)).roles.includes(c.CLIENT_ROLE_ID)}catch{}
+ let verified=null,linkedDiscord=null,roleStatus='not_applicable',founder=false,staffAccess=false,cashierAccess=false;
+ if(discord(u)){try{const m=await c.member(u.id);const roles=Array.isArray(m.roles)?m.roles:[];roleStatus='verified';verified=roles.includes(c.CLIENT_ROLE_ID);founder=roles.includes(require('../lib/owner').FOUNDER_ROLE);staffAccess=require('../lib/staff').staffRoles(roles);cashierAccess=roles.includes(CASHIER_ROLE)}catch(e){roleStatus=e.discordStatus===404?'member_or_guild_not_found':e.discordStatus===401?'bot_token_rejected':e.discordStatus===403?'bot_access_denied':e.discordStatus===0?'bot_not_configured':'lookup_failed'}}
+ if(google(u)&&require('../lib/discord-links').enabled())try{linkedDiscord=await require('../lib/discord-links').get(u.id);if(linkedDiscord)verified=(await c.member(linkedDiscord)).roles.includes(c.CLIENT_ROLE_ID)}catch{}
  let billing=[],billingAvailable=true;
  try{for(const cust of await customers(u)){
- const q=new URLSearchParams({customer:cust.id,status:'all',limit:'100'});
+ const q=new URLSearchParams({customer:cust.id,status:'all',limit:'100','expand[0]':'data.default_payment_method','expand[1]':'data.default_source'});
  const r=await c.stripe('/subscriptions?'+q);
- billing.push({customer:cust.id,subscriptions:r.data.map(s=>({id:s.id,status:s.status,cancelAtPeriodEnd:s.cancel_at_period_end,items:s.items.data.map(x=>({name:items.find(i=>c.E[i.env]===x.price.id)?.name||'Monthly service',amount:x.price.unit_amount,quantity:x.quantity}))}))});
+ let cards=[],cardAvailable=true;
+ const methods=new Map();
+ const add=(v)=>{if(!v||typeof v!=='object'||typeof v.id!=='string')return null;const card=v.type==='card'?v.card:v.object==='card'?v:v.type==='card'&&v.card?v.card:null;if(!card||!/^\d{4}$/.test(card.last4||'')||!card.brand)return null;const owner=typeof v.customer==='string'?v.customer:v.customer?.id;if(owner!==cust.id)return null;const safe={brand:String(card.brand).slice(0,40),last4:card.last4};methods.set(v.id,safe);return safe};
+ const methodId=v=>typeof v==='string'?v:v?.id;
+ try{const list=await c.stripe('/payment_methods?'+new URLSearchParams({customer:cust.id,type:'card',limit:'100'}));for(const v of list.data||[])add(v);if(list.has_more)cardAvailable=false}catch{cardAvailable=false}
+ let customerDefault=cust.invoice_settings?.default_payment_method||cust.default_source;
+ if(customerDefault&&!methods.has(methodId(customerDefault))){try{const full=await c.stripe('/customers/'+encodeURIComponent(cust.id)+'?expand%5B0%5D=invoice_settings.default_payment_method&expand%5B1%5D=default_source');customerDefault=full.invoice_settings?.default_payment_method||full.default_source;add(customerDefault)}catch{cardAvailable=false}}
+ const names=new Map();
+ const subscriptions=await Promise.all(r.data.map(async sub=>{
+ const chosen=sub.default_payment_method||sub.default_source||customerDefault;const card=add(chosen)||methods.get(methodId(chosen))||null;
+ const lines=await Promise.all(sub.items.data.map(async x=>{const price=x.price||{},known=items.find(i=>c.E[i.env]===price.id);let name=known?.name||price.nickname||'';if(!name&&typeof price.product==='string'&&/^prod_[a-zA-Z0-9]+$/.test(price.product)){if(!names.has(price.product))names.set(price.product,c.stripe('/products/'+encodeURIComponent(price.product)).then(p=>p.name||'Monthly service').catch(()=> 'Monthly service'));name=await names.get(price.product)}else if(!name&&price.product?.name)name=price.product.name;name=name||'Monthly service';const key=(known?.id||name).toLowerCase();const icon=key.includes('maintenance')?'wrench':key.includes('bot')?'bot':key.includes('website')||key.includes('web_')?'globe':key.includes('application')||key.includes('app_')?'smartphone':key.includes('hosting')?'server':'package';return {name,icon,amount:Number.isSafeInteger(price.unit_amount)?price.unit_amount:null,quantity:x.quantity||1,interval:price.recurring?.interval||'month',intervalCount:price.recurring?.interval_count||1}}));
+ return {id:sub.id,status:sub.status,cancelAtPeriodEnd:sub.cancel_at_period_end,card,items:lines};}));
+ cards=Array.from(methods.values());
+ billing.push({customer:cust.id,subscriptions,cards,cardAvailable});
  }}catch{billingAvailable=false}
- let renewals=[];if(require('../lib/renewals').enabled())try{await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));renewals=await require('@neondatabase/serverless').neon(c.E.NEXORA_STAFF_DATABASE_URL).query("SELECT subscription_id,deadline,state,amount_cents FROM nx_renewals WHERE owner_id=$1 AND test=$2 AND state IN ('grace','overdue') ORDER BY deadline LIMIT 100",[u.id,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||'')]);}catch{}return res.json({renewals,name:u.name,provider:google(u)?'google':'discord',verified,linkedDiscord:!!linkedDiscord,linkAvailable,billing,billingAvailable,cashier:await cashier(u)});
+ let renewals=[];if(require('../lib/renewals').enabled())try{await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));renewals=await require('@neondatabase/serverless').neon(c.E.NEXORA_STAFF_DATABASE_URL).query("SELECT subscription_id,deadline,state,amount_cents FROM nx_renewals WHERE owner_id=$1 AND test=$2 AND state IN ('grace','overdue') ORDER BY deadline LIMIT 100",[u.id,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||'')]);}catch{}return res.json({renewals,name:u.name,provider:google(u)?'google':'discord',verified,roleStatus,founder,staffAccess,billing,billingAvailable,cashier:cashierAccess,ownerEnabled:require('../lib/owner').enabled(),staffEnabled:require('../lib/staff').enabled()});
  }
  if(action==='portal'&&req.method==='POST'){
  const id=req.body?.customer;
