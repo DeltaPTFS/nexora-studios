@@ -33,7 +33,7 @@ module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const action=req.query.action;
  try{
- if(action==='session'&&req.method==='GET'){const u=await c.authorizedSession(req);return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null});}
+ if(action==='session'&&req.method==='GET'){const u=await c.authorizedSession(req);let discordLinked=false,linkAvailable=false;if(u&&google(u)){const links=require('../lib/discord-links');linkAvailable=links.enabled();if(linkAvailable)discordLinked=!!await links.get(u.id)}return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null,discordLinked,linkAvailable});}
  if(action==='catalog'&&req.method==='GET'){
  const list=await Promise.all(items.map(async i=>{try{const p=await getPrice(i);return {...i,available:!!p,amount:i.price}}catch{return {...i,available:false,amount:i.price}}}));
  return res.json(list);
