@@ -1,0 +1,4 @@
+ALTER TABLE nx_projects ADD COLUMN IF NOT EXISTS notification_discord_id text;
+ALTER TABLE nx_store_receipts ADD COLUMN IF NOT EXISTS notification_discord_id text;
+CREATE TABLE IF NOT EXISTS nx_order_notices (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), kind text NOT NULL CHECK(kind IN ('project','store')), order_id text NOT NULL, event text NOT NULL, channel text NOT NULL CHECK(channel IN ('email','discord')), actor text NOT NULL, bucket bigint NOT NULL, test boolean NOT NULL, status text NOT NULL DEFAULT 'sending' CHECK(status IN ('sending','accepted','failed','uncertain')), detail text, created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz, UNIQUE(kind,order_id,event,channel,bucket));
+CREATE INDEX IF NOT EXISTS nx_order_notices_lookup ON nx_order_notices(kind,order_id,created_at DESC);
