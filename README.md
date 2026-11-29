@@ -18,3 +18,6 @@ The Vercel HTTP endpoint /api/discord-format supports signed Discord interaction
 
 ### Format command permissions
 The command defaults to disabled for ordinary members. A server administrator must enable the specified role in Server Settings > Integrations > Nexora Systems > /format, with no other role or user grants. Discord administrators may still see the command, but the runtime explicitly rejects every caller missing role 1575709174904389794. The registration endpoint is a separate administrative action.
+
+## Account and subscription update
+Returning users with a valid session are routed from /login to their original destination or /account without repeating OAuth. Sessions last up to 30 days; logout clears the session and pending OAuth state. Google and Discord remain separate accounts; the dashboard Discord button intentionally switches identity, not links or merges. Bot development requires one monthly bot hosting unit per bot, including cashier quotes. Checkout uses the existing $2.99/month bot hosting Stripe price; optional maintenance is additional. Existing subscriptions are unchanged. Real provisioning and staff compensation are not automated; review hosting cost and staff pay agreements before live payments.
