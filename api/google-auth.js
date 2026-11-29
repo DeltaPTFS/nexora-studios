@@ -18,7 +18,7 @@ module.exports=async(req,res)=>{
  if(!c.E.GOOGLE_CLIENT_ID||!c.E.GOOGLE_CLIENT_SECRET||!c.E.SITE_URL||!(c.E.SESSION_SECRET?.length>=32))return c.fail(res,503,'Google sign-in is not configured yet.');
  const redirect=c.origin()+'/api/google-auth';
  if(req.query.start==='1'){
- if(req.query.switch!=='1'){const current=await c.authorizedSession(req);if(current?.provider==='google')return res.redirect(303,nextPath(req.query.next));}
+ if(req.query.switch!=='1'){const current=await c.authorizedSession(req);if(current?.provider==='google'&&current.email)return res.redirect(303,nextPath(req.query.next));}
  const state=token(),nonce=token(),verifier=token();
  res.setHeader('Set-Cookie',c.set('nx_google_state',c.seal({state,nonce,verifier,next:nextPath(req.query.next),exp:Date.now()+600000}),600));
  const q=new URLSearchParams({client_id:c.E.GOOGLE_CLIENT_ID,redirect_uri:redirect,response_type:'code',scope:'openid email profile',state,nonce,code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'select_account'});
