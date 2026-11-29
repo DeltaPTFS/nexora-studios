@@ -23,6 +23,7 @@ const quoteRows=rows=>{
  if(!Array.isArray(rows)||!rows.length||rows.length>items.length)return null;
  const seen=new Set(),out=[];
  for(const row of rows){if(!row||typeof row.id!=='string'||seen.has(row.id)||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>20)return null;const i=items.find(x=>x.id===row.id);if(!i)return null;seen.add(row.id);out.push({id:i.id,quantity:row.quantity,price:i.price})}
+ if((out.find(r=>r.id==='bot_hosting')?.quantity||0)<(out.find(r=>r.id==='bot')?.quantity||0))return null;
  return out;
 };
 const quoteFrom=token=>{if(typeof token!=='string'||token.length>6000)return null;const q=c.unseal(token);if(q?.kind!=='cashier_quote')return null;const rows=quoteRows(q.rows);if(!rows||rows.some((r,n)=>r.price!==q.rows[n].price))return null;return {...q,rows}};
@@ -32,6 +33,7 @@ module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const action=req.query.action;
  try{
+ if(action==='session'&&req.method==='GET'){const u=c.session(req);return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null});}
  if(action==='catalog'&&req.method==='GET'){
  const list=await Promise.all(items.map(async i=>{try{const p=await getPrice(i);return {...i,available:!!p,amount:i.price}}catch{return {...i,available:false,amount:i.price}}}));
  return res.json(list);
@@ -45,7 +47,7 @@ module.exports=async(req,res)=>{
  if(action==='cashier'&&req.method==='GET'){if(!await cashier(u))return c.fail(res,403,'Cashier role required. Sign in with your authorized Discord account.');return res.json({authorized:true})}
  if(action==='cashier'&&req.method==='POST'){
  if(!await cashier(u))return c.fail(res,403,'Cashier role required');
- const rows=quoteRows(req.body?.rows);if(!rows)return c.fail(res,400,'Invalid order. Select products and quantities from 1 to 20.');
+ const rows=quoteRows(req.body?.rows);if(!rows)return c.fail(res,400,'Invalid order. Select quantities from 1 to 20 and one monthly bot hosting plan for each new bot.');
  for(const r of rows){if(!await getPrice(items.find(i=>i.id===r.id)))return c.fail(res,409,'A selected product is unavailable');}
  const exp=Date.now()+7*86400000,token=c.seal({kind:'cashier_quote',rows,exp,cashier:u.id});
  return res.json({url:c.origin()+'/quote?token='+encodeURIComponent(token),...totals(rows),expires:exp});
