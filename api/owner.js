@@ -50,6 +50,21 @@ module.exports=async(req,res)=>{
  const changed=await q.query('UPDATE '+table+' SET notification_discord_id=$2 WHERE '+key+'=$1 AND owner_id=$3 AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM nx_discord_links WHERE google_id=$3 AND discord_id=$2)) RETURNING '+key,[b.id,linked,row.owner_id]);if(!changed.length)return c.fail(res,409,'Verified account changed; refresh and retry');
  const log=await audit.deliver('order',b.enabled?'Discord notifications enabled':'Discord notifications disabled',{'Order reference':audit.ref(b.id),'Founder':u.id},{test:row.test});return res.json({ok:true,warning:(b.enabled?'Verified Discord notifications enabled.':'Discord notifications disabled.')+(log.ok?'':' Audit log not confirmed: '+log.error)});
  }
+ if(b.action==='verify_order_payment'){
+ if(!['project','store'].includes(b.kind)||typeof b.id!=='string'||(b.kind==='project'?!uuid(b.id):!/^cs_[a-zA-Z0-9_]{1,200}$/.test(b.id)))return c.fail(res,400,'Invalid order');
+ const s=require('../lib/staff'),mode=s.mode(),project=b.kind==='project';
+ const [row]=project?await q.query("SELECT checkout_id,owner_id,test,status FROM nx_projects WHERE id=$1 AND test=$2",[b.id,mode]):await q.query("SELECT checkout_id,owner_id,test FROM nx_store_receipts WHERE checkout_id=$1 AND test=$2",[b.id,mode]);
+ if(!row?.checkout_id)return c.fail(res,409,'No checkout exists yet. Approve the quote and prepare checkout first.');
+ if(project&&!['checkout_pending','paid','in_progress','ready'].includes(row.status))return c.fail(res,409,'This quote is not awaiting payment or paid.');
+ const session=await c.stripe('/checkout/sessions/'+encodeURIComponent(row.checkout_id));
+ if(session.id!==row.checkout_id||session.client_reference_id!==row.owner_id||session.livemode!==!mode||session.metadata?.studio!=='nexora'||session.currency!=='usd')return c.fail(res,409,'Payment does not match this order.');
+ if(session.status!=='complete'||session.payment_status!=='paid')return c.fail(res,409,'Stripe has not confirmed payment. Claim opens after payment.');
+ if(project){if(session.metadata.project_id!==b.id)return c.fail(res,409,'Payment does not match the project.');await require('../lib/projects').paidCheckout(session);}
+ else{if(session.metadata.project_id)return c.fail(res,409,'This checkout belongs to a project.');await s.importCheckout(session);}
+ const [result]=await q.query("SELECT COUNT(*)::int AS total FROM nx_staff_orders WHERE checkout_id=$1 AND test=$2",[row.checkout_id,mode]);
+ if(!result?.total)return c.fail(res,409,'Payment verified but no work assignments could be recovered. Contact operations.');
+ return res.json({ok:true,warning:'Payment verified. Work assignments available.'});
+ }
  if(b.action==='founder_unclaim'){
  if(typeof b.id!=='string'||b.id.length>150||typeof b.orderId!=='string'||!['project','store'].includes(b.kind))return c.fail(res,400,'Invalid assignment');const reason=typeof b.reason==='string'?b.reason.trim():'';if(!reason||reason.length>500)return c.fail(res,400,'Enter a reason (maximum 500 characters)');
  if(b.kind==='project'&&!uuid(b.orderId))return c.fail(res,400,'Invalid project');if(b.kind==='store'&&!/^cs_[a-zA-Z0-9_]{1,200}$/.test(b.orderId))return c.fail(res,400,'Invalid store order');
