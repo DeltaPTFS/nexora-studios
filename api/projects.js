@@ -45,11 +45,11 @@ module.exports=async(req,res)=>{
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
  const q=s.db(),test=s.mode(),b=req.body||{};await p.recoverEmail(q,u,test);
  if(req.method==='GET'){
- const own=await q.query('SELECT '+fields+' FROM nx_projects WHERE owner_id=$1 AND test=$2 ORDER BY created_at DESC LIMIT 100',[u.id,test]);const review=await reviewer(u),notify=review||await require('../lib/owner').founder(u);
+ const own=await q.query('SELECT '+fields+' FROM nx_projects WHERE owner_id=$1 AND test=$2 ORDER BY created_at DESC LIMIT 100',[u.id,test]);const founder=await require('../lib/owner').founder(u),review=founder||await reviewer(u),notify=review;
  const queue=notify?await q.query("SELECT "+fields+",email,checkout_id,notification_discord_id,owner_id FROM nx_projects WHERE test=$1 AND status IN ('requested','approved','checkout_pending','paid','in_progress','ready','declined') ORDER BY created_at DESC LIMIT 100",[test]):[];
  const completed=own.length?await q.query("SELECT order_id,completed_at,message FROM nx_order_completions WHERE kind='project' AND test=$1 AND order_id=ANY($2::text[])",[test,own.map(x=>x.id)]):[];for(const row of own)row.completion=completed.find(x=>x.order_id===row.id)||null;
  const ids=[...new Set([...own,...queue].map(x=>x.id))];if(ids.length){const mail=await q.query('SELECT project_id,event,sent_at,attempts,last_error FROM nx_project_mail WHERE project_id=ANY($1::uuid[]) ORDER BY created_at',[ids]);for(const row of [...own,...queue])row.emailLog=mail.filter(x=>x.project_id===row.id);}
- if(notify&&queue.length){await require('../lib/order-notices').decorateRows(q,'project',queue);for(const row of queue){delete row.email;delete row.checkout_id;delete row.owner_id;}const logs=await q.query('SELECT project_id,sent_at,attempts,last_error FROM nx_order_log_outbox WHERE project_id=ANY($1::uuid[])',[queue.map(x=>x.id)]);for(const row of queue)row.orderLog=logs.find(x=>x.project_id===row.id)||null;}return res.json({own,queue,review,notify,test,discordLinked:u.provider==='google'&&!!await require('../lib/discord-links').get(u.id),discordLinkEnabled:require('../lib/discord-links').enabled(),emailAvailable:!!p.verifiedEmail(u),provider:u.provider==='google'?'google':'discord',testEmailConfigured:!!c.E.NEXORA_TEST_EMAIL});
+ if(notify&&queue.length){await require('../lib/order-notices').decorateRows(q,'project',queue);for(const row of queue){delete row.email;delete row.checkout_id;delete row.owner_id;}const logs=await q.query('SELECT project_id,sent_at,attempts,last_error FROM nx_order_log_outbox WHERE project_id=ANY($1::uuid[])',[queue.map(x=>x.id)]);for(const row of queue)row.orderLog=logs.find(x=>x.project_id===row.id)||null;}return res.json({own,queue,review,notify,founder,test,discordLinked:u.provider==='google'&&!!await require('../lib/discord-links').get(u.id),discordLinkEnabled:require('../lib/discord-links').enabled(),emailAvailable:!!p.verifiedEmail(u),provider:u.provider==='google'?'google':'discord',testEmailConfigured:!!c.E.NEXORA_TEST_EMAIL});
  }
  if(b.action==='retry_my_email'&&uuid(b.id)){const [own]=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3',[b.id,u.id,test]);if(!own)return c.fail(res,404,'Project not found');const accepted=await p.flush(q,b.id);return res.json({ok:true,warning:accepted?'Email accepted by Resend.':'No email accepted. Check notification status.'});}
  if(!uuid(b.id))return c.fail(res,400,'Invalid project ID');
@@ -70,7 +70,7 @@ module.exports=async(req,res)=>{
  await require('../lib/order-logs').flush(q,b.id);await p.flush(q,b.id);return res.json({id:b.id,status:'requested'});
  }
  if(['approve','decline','retry_email','retry_checkout','retry_order_log'].includes(b.action)){
- if(!await reviewer(u))return c.fail(res,403,'Executive Leadership required');
+ if(!await notifier(u))return c.fail(res,403,'Founder or Executive Leadership required');
  const [project]=await q.query('SELECT owner_id,status FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!project)return c.fail(res,404,'Project not found');if(project.owner_id===u.id&&!['retry_order_log','retry_email'].includes(b.action))return c.fail(res,403,'Cannot review your own project');
  if(b.action==='retry_order_log'){const sent=await require('../lib/order-logs').flush(q,b.id);return res.json({ok:true,warning:sent?'Order log delivered.':'Order log already sent, being retried, or still pending. Check delivery status.'});}
  if(b.action==='retry_email'){const accepted=await p.flush(q,b.id);return res.json({ok:true,warning:accepted?'Email accepted by Resend. Check the configured inbox.':'No email accepted on this attempt. See email status.'});}
@@ -87,5 +87,5 @@ module.exports=async(req,res)=>{
  const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted. Wait for confirmation or contact support.');return res.json({url:session.url});
  }
  return c.fail(res,400,'Unknown project action');
- }catch(e){console.error('Project operation failed',e.code||e.name);return c.fail(res,503,'Project service temporarily unavailable');}
+ }catch(e){console.error('Project operation failed',e.stripeCode||e.code||e.name);return c.fail(res,503,e.stripeStatus?'Stripe checkout unavailable (HTTP '+e.stripeStatus+', '+e.stripeCode+'). Check Stripe configuration and retry.':'Project service temporarily unavailable. Please retry or contact support.');}
 };

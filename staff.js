@@ -3,7 +3,7 @@ const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;ret
 let data,busy=false;
 async function call(body){const r=await fetch('/api/staff',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const d=await r.json();if(!r.ok){const e=Error(d.error||'Request failed');e.status=r.status;throw e}return d}
 const status=t=>$('#staff-status').textContent=t;
-function button(label,fn){const b=el('button',label);b.className='button small';b.onclick=fn;return b}
+function button(label,fn){const b=el('button',label);b.type='button';b.className='button small';b.onclick=fn;return b}
 async function act(action,id,extra={}){if(busy)return;busy=true;try{const result=await call({action,id,...extra});await load();status(result.warning||'Updated successfully.')}catch(e){status(e.message)}finally{busy=false}}
 function fill(selector,rows,render,empty){const r=$(selector);r.replaceChildren();if(!rows.length)r.append(el('p',empty));else for(const x of rows)r.append(render(x))}
 function card(o,kind){const a=el('article','');a.append(el('b',o.category.toUpperCase()+' · '+o.status.toUpperCase()),el('h3',o.service+' × '+o.quantity),el('p','Initial service payment: '+money(o.paid_cents)),el('p',kind==='open'||kind==='review'?'Total commission pool: '+money(o.commission_cents):'Your commission share: '+money(o.my_share_cents)+(o.earnings_available?' · Available':' · Locked until entire order approved')),el('p','Order '+o.id));if(o.project_name){a.append(el('h3',o.project_name),el('p',o.requirements),el('p','Selected features: '+o.quote.selected.map(f=>f[0]).join(', ')),el('p','Additional commands: '+o.quote.commands));}const actions=el('div','');actions.className='actions';
