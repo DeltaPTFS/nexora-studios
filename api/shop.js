@@ -53,14 +53,14 @@ module.exports=async(req,res)=>{
  return res.json({url:c.origin()+'/quote?token='+encodeURIComponent(token),...totals(rows),expires:exp});
  }
  if(action==='account'&&req.method==='GET'){
- let verified=null;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.CLIENT_ROLE_ID)}catch{}
+ let verified=null,linkedDiscord=null,linkAvailable=false;if(discord(u))try{verified=(await c.member(u.id)).roles.includes(c.CLIENT_ROLE_ID)}catch{}if(google(u)&&c.E.NEXORA_DISCORD_LINK_ENABLED==='true')try{const links=require('../lib/discord-links');linkAvailable=links.enabled();linkedDiscord=await links.get(u.id);if(linkedDiscord)verified=(await c.member(linkedDiscord)).roles.includes(c.CLIENT_ROLE_ID)}catch{}
  let billing=[],billingAvailable=true;
  try{for(const cust of await customers(u)){
  const q=new URLSearchParams({customer:cust.id,status:'all',limit:'100'});
  const r=await c.stripe('/subscriptions?'+q);
  billing.push({customer:cust.id,subscriptions:r.data.map(s=>({id:s.id,status:s.status,cancelAtPeriodEnd:s.cancel_at_period_end,items:s.items.data.map(x=>({name:items.find(i=>c.E[i.env]===x.price.id)?.name||'Monthly service',amount:x.price.unit_amount,quantity:x.quantity}))}))});
  }}catch{billingAvailable=false}
- return res.json({name:u.name,provider:google(u)?'google':'discord',verified,billing,billingAvailable,cashier:await cashier(u)});
+ return res.json({name:u.name,provider:google(u)?'google':'discord',verified,linkedDiscord:!!linkedDiscord,linkAvailable,billing,billingAvailable,cashier:await cashier(u)});
  }
  if(action==='portal'&&req.method==='POST'){
  const id=req.body?.customer;
@@ -88,7 +88,7 @@ module.exports=async(req,res)=>{
  const s=await c.stripe('/checkout/sessions/'+encodeURIComponent(id));
  if(s.metadata?.studio!=='nexora'||s.metadata[identityKey(u)]!==u.id||s.client_reference_id!==u.id)return c.fail(res,403,'Not your order');
  if(s.payment_status!=='paid'||s.status!=='complete'||s.amount_total<=0)return res.json({paid:false});
- let verified=false;if(s.livemode&&discord(u)){try{await c.grant(u.id);verified=true}catch{}}
+ let verified=false;if(s.livemode&&discord(u)){try{await c.grant(u.id);verified=true}catch{}}else if(s.livemode&&google(u)&&c.E.NEXORA_DISCORD_LINK_ENABLED==='true'){try{verified=await require('../lib/discord-links').grantForPayment(s)}catch{}}
  return res.json({paid:true,verified,test:!s.livemode,amount:s.amount_total,currency:s.currency,subscription:s.mode==='subscription',provider:google(u)?'google':'discord'});
  }
  return c.fail(res,404,'Not found');
