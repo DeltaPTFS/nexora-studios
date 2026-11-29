@@ -15,6 +15,7 @@ module.exports=async(req,res)=>{
    const open=await q.query("SELECT "+orderFields+" FROM nx_staff_orders WHERE test=$1 AND status='open' AND category=ANY($2::text[]) ORDER BY created_at LIMIT 100",[test,a.claims]);
    const mine=await q.query("SELECT "+orderFields+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
    const [balance]=await q.query("SELECT (SELECT "+sum+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 AND status IN ('claimed','submitted')) AS pending,(SELECT "+sum+" FROM nx_staff_orders WHERE test=$1 AND assignee=$2 AND status='approved') AS earned,(SELECT COALESCE(SUM(amount_cents),0)::int FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 AND status IN ('requested','approved')) AS reserved,(SELECT COALESCE(SUM(amount_cents),0)::int FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 AND status='paid') AS paid",[test,a.id]);
+   if(require('../lib/projects').enabled()){const projectIds=mine.map(x=>x.id);const briefs=await q.query("SELECT o.id,p.project_name,p.requirements,p.quote,p.id AS project_id FROM nx_staff_orders o JOIN nx_projects p ON p.id=o.project_id WHERE o.id=ANY($1::text[]) AND o.assignee=$2 AND o.test=$3",[projectIds,a.id,test]);for(const row of mine){const brief=briefs.find(x=>x.id===row.id);if(brief)Object.assign(row,brief);}}
    const payouts=await q.query("SELECT id,amount_cents,status,created_at,updated_at FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
    const review=a.review?await q.query("SELECT "+orderFields+",assignee,checkout_id FROM nx_staff_orders WHERE test=$1 AND status='submitted' AND assignee<>$2 ORDER BY updated_at LIMIT 100",[test,a.id]):[];
    const reviewPayouts=a.review?await q.query("SELECT id,staff_id,amount_cents,status,created_at FROM nx_staff_payouts WHERE test=$1 AND staff_id<>$2 AND status IN ('requested','approved') ORDER BY created_at LIMIT 100",[test,a.id]):[];
@@ -45,6 +46,7 @@ module.exports=async(req,res)=>{
    }
   }else return c.fail(res,400,'Unknown action');
   if(!rows.length)return c.fail(res,409,'Action unavailable, already claimed or not authorized');
+  if(['claim','release','submit','approve','hold'].includes(action)&&require('../lib/projects').enabled())try{const [order]=await q.query('SELECT project_id FROM nx_staff_orders WHERE id=$1',[id]);await require('../lib/projects').syncProject(order?.project_id)}catch(e){console.error('Project status sync pending',e.code||e.name)}
   return res.json({ok:true});
  }catch(e){console.error('Staff operation failed',e.code||e.name);return c.fail(res,503,'Staff workspace unavailable. Contact operations.')}
 };
