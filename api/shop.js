@@ -93,7 +93,7 @@ module.exports=async(req,res)=>{
  const selected=rows.map(r=>items.find(i=>i.id===r.id)),monthly=selected.some(i=>i.monthly);
  const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','automatic_tax[enabled]':'false'});
  for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]',String(rows[n].quantity))}
- p.set('customer',await customer(u));p.set('metadata[verified_email]',require('../lib/projects').verifiedEmail(u));if(q){p.set('metadata[cashier_id]',q.cashier);p.set('metadata[order_source]','cashier_quote');}
+ p.set('customer',await customer(u));p.set('metadata[verified_email]',require('../lib/projects').verifiedEmail(u));const linked=await require('../lib/order-notices').snapshot(u.id);if(linked)p.set('metadata[notification_discord_id]',linked);if(q){p.set('metadata[cashier_id]',q.cashier);p.set('metadata[order_source]','cashier_quote');}
  await require('../lib/renewals').remember(u,/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''));
  if(monthly){p.set('payment_method_types[0]','card');p.set('subscription_data[metadata]['+identityKey(u)+']',u.id);p.set('subscription_data[metadata][studio]','nexora')}
  const s=await c.stripe('/checkout/sessions',p);return res.json({url:s.url});
