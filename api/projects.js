@@ -53,11 +53,12 @@ async function prepareCheckout(q,row){
   after=list.data.at(-1)?.id;if(!after||page===9)throw Error('Checkout recovery requires manual review');
  }
  stage='checkout creation';
- const form=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/projects',client_reference_id:row.owner_id,'metadata[studio]':'nexora','metadata[project_id]':row.id,['metadata['+key+']']:row.owner_id,'payment_method_types[0]':'card',customer:customerId});
+ const form=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/projects',client_reference_id:row.owner_id,'metadata[studio]':'nexora','metadata[project_id]':row.id,['metadata['+key+']']:row.owner_id,customer:customerId});
+ // Stripe 2026-09-30.endive removed payment_method_types; use Dashboard-managed dynamic methods.
  // Google name is retrieved from the project database in order logs. Keep checkout parameters stable across retries.
  if(monthly){await require('../lib/renewals').remember(owner,row.test);form.set('subscription_data[metadata][studio]','nexora');form.set('subscription_data[metadata][project_id]',row.id);form.set('subscription_data[metadata]['+key+']',row.owner_id)}
  lines.forEach(([name,amount,recurring],i)=>{const k='line_items['+i+']';form.set(k+'[quantity]','1');form.set(k+'[price_data][currency]','usd');form.set(k+'[price_data][unit_amount]',String(amount));form.set(k+'[price_data][product_data][name]',name);if(recurring)form.set(k+'[price_data][recurring][interval]','month')});
- const session=await c.stripe('/checkout/sessions',form,'nx-auto-checkout-v2-'+row.id+'-'+(previous||'initial'));
+ const session=await c.stripe('/checkout/sessions',form,'nx-auto-checkout-v3-'+row.id+'-'+(previous||'initial'));
  return await save(session);
  }catch(e){e.checkoutStage=stage;throw e;}
 }
