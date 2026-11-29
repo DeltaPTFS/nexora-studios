@@ -32,6 +32,7 @@ const safeLive=()=>c.E.STRIPE_SECRET_KEY?.startsWith('sk_test_')||c.E.STRIPE_SEC
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const action=req.query.action;
+ if(action==='operations_status'&&req.method==='GET'){const o=await require('../lib/operations').read();return res.json({maintenance:o.maintenance,projectRequests:o.project_requests&&!o.maintenance,checkout:o.checkout&&!o.maintenance,recruitment:o.recruitment});}
  try{
  if(action==='panel_access'&&req.method==='GET'){const u=await c.authorizedSession(req);if(!u||!discord(u))return res.json({signedIn:!!u,staff:false,leadership:false,founder:false});const s=require('../lib/staff'),o=require('../lib/owner');let m;try{m=await c.memberForSession(u)}catch(e){if(e.discordStatus===404)return res.json({signedIn:true,provider:'discord',staff:false,leadership:false,founder:false});return res.status(503).json({signedIn:true,provider:'discord',error:'Discord role verification is temporarily unavailable. Reconnect Discord or retry.'})}const roles=Array.isArray(m.roles)?m.roles:[];const founder=roles.includes(o.FOUNDER_ROLE);const staff=s.staffRoles(roles);return res.json({signedIn:true,provider:'discord',staff,leadership:s.reviewRoles(roles),founder,staffEnabled:s.enabled(),ownerEnabled:o.enabled()});}
  if(action==='session'&&req.method==='GET'){const u=await c.authorizedSession(req);let discordLinked=false,linkAvailable=false;if(u&&google(u)){const links=require('../lib/discord-links');linkAvailable=links.enabled();if(linkAvailable)discordLinked=!!await links.get(u.id)}return res.json({signedIn:!!u,provider:u?(google(u)?'google':'discord'):null,discordLinked,linkAvailable});}
@@ -86,6 +87,7 @@ module.exports=async(req,res)=>{
  const s=await c.stripe('/billing_portal/sessions',p);return res.json({url:s.url});
  }
  if(action==='checkout'&&req.method==='POST'){
+ if(!await require('../lib/operations').allowed('checkout'))return c.fail(res,503,'New checkout sessions are temporarily paused. Existing payments and billing remain accessible.');
  if(!safeLive())return c.fail(res,503,'Live checkout is not enabled');
  if(!require('../lib/projects').verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  let rows,q=null;

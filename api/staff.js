@@ -25,6 +25,7 @@ module.exports=async(req,res)=>{
    const reviewPayouts=a.review?await q.query("SELECT id,staff_id,amount_cents,status,created_at FROM nx_staff_payouts WHERE test=$1 AND staff_id<>$2 AND status IN ('requested','approved') ORDER BY created_at LIMIT 100",[test,a.id]):[];
    return res.json({name:a.name,test,claims:a.claims,canReview:a.review,open,mine,shared,invites,payouts,review,reviewPayouts,balance:{...balance,available:Math.max(0,balance.earned-balance.reserved-balance.paid)}});
   }
+  if(req.method==='POST'&&['claim','invite_staff','accept_invite'].includes(action)&&!await require('../lib/operations').allowed('staff_claims',q))return c.fail(res,503,'New staff assignments are temporarily paused. Existing work and unclaiming remain available.');
   if(action==='request'){
    const amount=req.body.amount;if(!Number.isSafeInteger(amount)||amount<1||amount>100000000)return c.fail(res,400,'Enter a valid amount in cents');
    const result=await q.query("INSERT INTO nx_staff_payouts(id,staff_id,amount_cents,test) SELECT $1,$2,$3,$4 WHERE $3 <= (SELECT "+sum+" FROM nx_staff_earning_shares WHERE staff_id=$2 AND test=$4 AND earned)-(SELECT COALESCE(SUM(amount_cents),0) FROM nx_staff_payouts WHERE staff_id=$2 AND test=$4 AND status IN ('requested','approved','paid')) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),a.id,amount,test]);

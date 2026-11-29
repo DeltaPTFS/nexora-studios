@@ -14,6 +14,7 @@ async function stripeCustomer(u){
 
 // Approval creates the customer-specific Stripe session; payment remains a separate customer action.
 async function prepareCheckout(q,row){
+ if(!await require('../lib/operations').allowed('checkout',q)){const e=Error('New checkout sessions are paused by studio operations.');e.operationPaused=true;throw e;}
  if(!row.test||!/^([sr]k)_test_/.test(c.E.STRIPE_SECRET_KEY||''))throw Error('Sandbox Stripe key required');
  const previous=row.checkout_id,quote=row.quote,monthly=quote.monthly>0,isGoogle=row.owner_id.startsWith('google_'),key=isGoogle?'account_id':'discord_id';
  const lines=[[quote.service,quote.dev,false],['Managed hosting',quote.host,true],['Maintenance',quote.maintenance,true]].filter(x=>x[1]>0);
@@ -87,6 +88,7 @@ module.exports=async(req,res)=>{
  const number='NX-'+crypto.randomBytes(16).toString('hex').toUpperCase();const changed=await q.query("WITH changed AS (UPDATE nx_projects SET order_number=$4,order_number_changed_at=now() WHERE id=$1 AND owner_id=$2 AND test=$3 AND (order_number_changed_at IS NULL OR order_number_changed_at<now()-interval '1 minute') RETURNING id), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,$5 FROM changed ON CONFLICT DO NOTHING) SELECT id FROM changed",[b.id,u.id,test,number,'number_changed:'+number]);if(!changed.length)return c.fail(res,409,'Project unavailable or number recently changed. Wait one minute.');await p.flush(q,b.id);return res.json({ok:true,warning:'New private order number generated. The previous number is retired.'});
  }
  if(b.action==='create'){
+ if(!await require('../lib/operations').allowed('project_requests',q))return c.fail(res,503,'New project requests are temporarily paused. Existing orders remain accessible.');
  if(!p.verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  let quote;try{quote=cat.calculate(b.config)}catch(e){return c.fail(res,400,e.message)}
  const name=(typeof b.name==='string'?b.name.trim():'')||quote.service,requirements=(typeof b.requirements==='string'?b.requirements.trim():'')||'No additional requests; use selected features.';
@@ -115,5 +117,5 @@ module.exports=async(req,res)=>{
  const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted. Wait for confirmation or contact support.');return res.json({url:session.url});
  }
  return c.fail(res,400,'Unknown project action');
- }catch(e){console.error('Project operation failed',{code:e.stripeCode||e.code||e.name,param:e.stripeParam||null,stage:e.checkoutStage||null,requestId:e.stripeRequestId||null});return c.fail(res,503,e.stripeStatus?'Stripe checkout unavailable during '+(e.checkoutStage||'payment setup')+' (HTTP '+e.stripeStatus+', '+e.stripeCode+(e.stripeParam?', parameter: '+e.stripeParam:'')+').'+(/^req_[A-Za-z0-9]+$/.test(e.stripeRequestId||'')?' Request reference: '+e.stripeRequestId+'.':'')+' Retry or check Stripe request logs.':'Project service temporarily unavailable. Please retry or contact support.');}
+ }catch(e){console.error('Project operation failed',{code:e.stripeCode||e.code||e.name,param:e.stripeParam||null,stage:e.checkoutStage||null,requestId:e.stripeRequestId||null});return c.fail(res,503,e.operationPaused?e.message:e.stripeStatus?'Stripe checkout unavailable during '+(e.checkoutStage||'payment setup')+' (HTTP '+e.stripeStatus+', '+e.stripeCode+(e.stripeParam?', parameter: '+e.stripeParam:'')+').'+(/^req_[A-Za-z0-9]+$/.test(e.stripeRequestId||'')?' Request reference: '+e.stripeRequestId+'.':'')+' Retry or check Stripe request logs.':'Project service temporarily unavailable. Please retry or contact support.');}
 };
