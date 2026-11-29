@@ -60,7 +60,7 @@ module.exports=async(req,res)=>{
  }
  if(['approve','decline','retry_email','retry_checkout','retry_order_log'].includes(b.action)){
  if(!await reviewer(u))return c.fail(res,403,'Executive Leadership required');
- const [project]=await q.query('SELECT owner_id,status FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!project)return c.fail(res,404,'Project not found');if(project.owner_id===u.id)return c.fail(res,403,'Cannot review your own project');
+ const [project]=await q.query('SELECT owner_id,status FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!project)return c.fail(res,404,'Project not found');if(project.owner_id===u.id&&b.action!=='retry_order_log')return c.fail(res,403,'Cannot review your own project');
  if(b.action==='retry_order_log'){const sent=await require('../lib/order-logs').flush(q,b.id);return res.json({ok:true,warning:sent?'Order log delivered.':'Order log already sent, being retried, or still pending. Check delivery status.'});}
  if(b.action==='retry_email'){await p.flush(q,b.id);return res.json({ok:true});}
  if(b.action==='retry_checkout'){const [row]=await q.query('SELECT * FROM nx_projects WHERE id=$1 AND test=$2',[b.id,test]);if(!['approved','checkout_pending'].includes(row.status))return c.fail(res,409,'Quote not awaiting payment');const session=await prepareCheckout(q,row);if(!session)return c.fail(res,409,'Payment already submitted');await p.flush(q,b.id);return res.json({ok:true,checkoutReady:true});}
