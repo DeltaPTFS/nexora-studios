@@ -30,7 +30,7 @@ module.exports=async(req,res)=>{
  if(!name||name.length>120||!requirements||requirements.length>3000||b.consent!==true)return c.fail(res,400,'Enter project name, requirements and accept terms');
  const email=u.provider==='google'&&typeof u.email==='string'&&u.email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u.email)?u.email:null;
  const rows=await q.query("WITH inserted AS (INSERT INTO nx_projects(id,owner_id,email,project_name,requirements,config,quote,department,test) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9) ON CONFLICT DO NOTHING RETURNING id,email), queued AS (INSERT INTO nx_project_mail(project_id,event) SELECT id,'requested' FROM inserted WHERE email IS NOT NULL ON CONFLICT DO NOTHING) SELECT id FROM inserted",[b.id,u.id,email,name,requirements,JSON.stringify(b.config),JSON.stringify(quote),quote.department,test]);
- if(!rows.length){const existing=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3',[b.id,u.id,test]);if(!existing.length)return c.fail(res,409,'Project reference already used');}
+ if(!rows.length){const existing=await q.query('SELECT id FROM nx_projects WHERE id=$1 AND owner_id=$2 AND test=$3 AND config=$4::jsonb AND project_name=$5 AND requirements=$6',[b.id,u.id,test,JSON.stringify(b.config),name,requirements]);if(!existing.length)return c.fail(res,409,'Project reference already used with different details. Reopen builder to start a new request.');}
  await p.flush(q,b.id);return res.json({id:b.id,status:'requested'});
  }
  if(['approve','decline','retry_email'].includes(b.action)){
