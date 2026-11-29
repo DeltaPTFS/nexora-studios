@@ -30,7 +30,7 @@ module.exports=async(req,res)=>{
  const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error('Google token request failed');
  const p=await verify((await r.json()).id_token,s.nonce);
  const name=typeof p.name==='string'?p.name.slice(0,100):'Google customer';
- const identity={id:'google_'+p.sub,provider:'google',name,...(p.email_verified===true&&typeof p.email==='string'&&p.email.length<=254?{email:p.email}:{}),issuedAt:Date.now(),exp:Date.now()+2592000000};if(c.E.NEXORA_OWNER_ENABLED==='true'&&!await require('../lib/owner').check(identity)){res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session','',0)]);return c.fail(res,403,'This website account is banned. Contact support.')}res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal(identity),2592000)]);
+ const identity={id:'google_'+p.sub,provider:'google',name,...(p.email_verified===true&&typeof p.email==='string'&&p.email.length<=254?{email:p.email}:{}),issuedAt:Date.now(),exp:Date.now()+2592000000};if(String(c.E.NEXORA_OWNER_ENABLED||'').trim().toLowerCase()==='true'&&!await require('../lib/owner').check(identity)){res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session','',0)]);return c.fail(res,403,'This website account is banned. Contact support.')}res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal(identity),2592000)]);
  return res.redirect(303,nextPath(s.next));
  }catch{return c.fail(res,503,'Google sign-in temporarily unavailable')}
 };
