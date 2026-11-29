@@ -78,7 +78,7 @@ const title=document.createElement('p');title.className='nx-language-title';titl
 const search=document.createElement('input');search.type='search';search.placeholder='Search languages';search.setAttribute('aria-label','Search languages');
 const list=document.createElement('div');list.className='nx-language-list';list.setAttribute('role','listbox');list.setAttribute('aria-label','Languages');
 const note=document.createElement('p');note.className='nx-language-note';note.setAttribute('role','status');
-menu.append(title,search,list,note);wrap.append(toggle,menu);nav.append(wrap);
+menu.append(title,search,list,note);wrap.append(toggle,menu);nav.append(wrap);wrap.hidden=true;
 function close(){menu.hidden=true;toggle.setAttribute('aria-expanded','false')}
 toggle.addEventListener('click',()=>{menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){search.value='';renderList();search.focus()}});
 document.addEventListener('click',e=>{if(!wrap.contains(e.target))close()});wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){close();toggle.focus()}});
@@ -102,9 +102,9 @@ async function translatePublic(lang,turn,userGesture){
  if(turn===sequence){fullRunning=false;fullTranslated=true;note.textContent='Public page copy translated on-device where supported. Some text may remain in English.'}
  }catch{if(turn===sequence){fullRunning=false;note.textContent='Core interface translated. Some text may remain in English.'}}
 }
-function select(code,userGesture=false){if(!locales()[code])code='en';selected=code;const turn=++sequence;if(deviceTranslator){try{deviceTranslator.destroy()}catch{}deviceTranslator=null}fullRunning=false;fullTranslated=false;
+function select(code,userGesture=false){if(!locales()[code])code='en';selected=code;const native=document.getElementById('nx-language-native');if(native)native.value=code;const turn=++sequence;if(deviceTranslator){try{deviceTranslator.destroy()}catch{}deviceTranslator=null}fullRunning=false;fullTranslated=false;
  try{localStorage.setItem('nexora-language',code)}catch{}document.documentElement.lang=code;document.documentElement.dir=['ar','he','ur'].includes(code)?'rtl':'ltr';label.textContent=locales()[code].native;toggle.setAttribute('aria-label',locales()[code].strings.Language+' — '+locales()[code].name);
  note.textContent=code==='en'?'English is the original language.':'Core interface translated. Some text may remain in English.';search.placeholder=locales()[code].strings.Search+'…';applyLocal();renderList();if(code!=='en')translatePublic(code,turn,userGesture)}
-function init(){try{selected=localStorage.getItem('nexora-language')||'en'}catch{}select(selected);observer=new MutationObserver(records=>{for(const r of records){if(r.type==='characterData'){const item=staticNodes.get(r.target)||dynamicNodes.get(r.target);if(item&&r.target.nodeValue===item.last)continue;update(r.target)}else for(const n of r.addedNodes)collect(n,update)}});observer.observe(document.body,{subtree:true,childList:true,characterData:true});}
-const script=document.createElement('script');script.src='/locales.js?v=20261129';script.onload=init;script.onerror=()=>{note.textContent='Language translations are temporarily unavailable.'};document.head.append(script);
+function init(){const native=document.getElementById('nx-language-native'),fallback=document.getElementById('nx-language-fallback');try{selected=localStorage.getItem('nexora-language')||'en'}catch{}select(selected);if(native){native.value=selected;native.addEventListener('change',()=>select(native.value,true))}if(fallback)fallback.hidden=true;wrap.hidden=false;observer=new MutationObserver(records=>{for(const r of records){if(r.type==='characterData'){const item=staticNodes.get(r.target)||dynamicNodes.get(r.target);if(item&&r.target.nodeValue===item.last)continue;update(r.target)}else for(const n of r.addedNodes)collect(n,update)}});observer.observe(document.body,{subtree:true,childList:true,characterData:true});}
+const script=document.createElement('script');script.src='/locales.js?v=20261129';script.onload=init;script.onerror=()=>{wrap.hidden=false;note.textContent='Language translations are temporarily unavailable.'};document.head.append(script);
 })();
