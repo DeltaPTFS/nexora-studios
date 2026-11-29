@@ -8,6 +8,7 @@ module.exports=async(req,res)=>{
   const u=c.session(req);if(!u)return c.fail(res,401,'Sign in with Discord first');
   if(!s.enabled())return c.fail(res,503,'Staff workspace setup is pending');
   const a=await s.access(u);if(!a)return c.fail(res,403,'Staff Team+ Discord role required');
+  if(req.method==='GET'&&req.query?.access==='1')return res.json({authorized:true});
   if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
   const q=s.db(),test=s.mode(),action=req.body?.action,id=req.body?.id;
   if(req.method==='GET'){
