@@ -8,7 +8,7 @@ async function botNotice(req,res){
  const secret=String(c.E.NEXORA_BOT_BRIDGE_SECRET||''),time=String(req.headers['x-nexora-time']||''),sig=String(req.headers['x-nexora-signature']||'');
  if(req.method!=='POST'||secret.length<32||!/^\d{13}$/.test(time)||Math.abs(Date.now()-Number(time))>30000||!/^[a-f0-9]{64}$/.test(sig))return c.fail(res,403,'Forbidden');
  try{
- const bytes=await raw(req);if(bytes.length>4096)return c.fail(res,413,'Request too large');
+ const bytes=await raw(req);if(bytes.length>8192)return c.fail(res,413,'Request too large');
  const expected=crypto.createHmac('sha256',secret).update('POST\n/notice\n'+time+'\n').update(bytes).digest();
  if(!crypto.timingSafeEqual(Buffer.from(sig,'hex'),expected))return c.fail(res,403,'Forbidden');
  const b=JSON.parse(bytes.toString('utf8'));if(!/^\d{15,22}$/.test(b.actor||'')||!/^NX-[A-F0-9]{32}$/.test(b.order||''))return c.fail(res,400,'Invalid order or staff identity');
@@ -21,7 +21,7 @@ async function botNotice(req,res){
  const [r]=p?[]:await q.query("SELECT checkout_id FROM nx_store_receipts WHERE order_number=$1 AND test=$2",[b.order,test]);
  if(!p&&!r)return c.fail(res,404,'Order not found in current environment');
  if(r&&!m.roles.includes('1575708568110501958'))return c.fail(res,403,'Founder role required for store notifications');
- const result=await require('../lib/order-notices').send(q,{kind:p?'project':'store',id:p?p.id:r.checkout_id,event:b.event,channels:b.channels,actor:b.actor,mode:test});
+ const result=await require('../lib/order-notices').send(q,{kind:p?'project':'store',id:p?p.id:r.checkout_id,event:b.event,channels:b.channels,message:b.message,actor:b.actor,mode:test});
  return res.json({ok:true,warning:result.map(x=>x.channel+': '+x.detail).join(' · ')});
  }catch(e){if(e.noticeStatus)return c.fail(res,e.noticeStatus,e.message);return c.fail(res,503,'Website notification unavailable')}
 }
