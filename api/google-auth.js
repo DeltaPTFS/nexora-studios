@@ -10,7 +10,7 @@ async function verify(jwt,nonce){
  if(!['https://accounts.google.com','accounts.google.com'].includes(p.iss)||p.aud!==c.E.GOOGLE_CLIENT_ID||(p.azp&&p.azp!==c.E.GOOGLE_CLIENT_ID)||!Number.isFinite(p.exp)||p.exp<=Date.now()/1000||p.nonce!==nonce||typeof p.sub!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(p.sub))throw Error('Invalid identity');
  return p;
 }
-const nextPath=v=>typeof v==='string'&&v.length<6500&&(/^\/quote\?token=[A-Za-z0-9_.-]+$/.test(v)||['/cart','/cashier'].includes(v))?v:'/account';
+const nextPath=v=>typeof v==='string'&&v.length<6500&&(/^\/quote\?token=[A-Za-z0-9_.-]+$/.test(v)||['/cart','/cashier','/staff'].includes(v))?v:'/account';
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
  try{
