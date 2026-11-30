@@ -1,6 +1,6 @@
 const crypto=require('node:crypto'),c=require('../lib/common'),s=require('../lib/staff');
 const audit=require('../lib/discord-audit');
-const orderFields='id,service,category,quantity,paid_cents,commission_cents,status,created_at,updated_at,collaborator_ready';
+const orderFields='id,service,category,quantity,paid_cents,commission_cents,status,created_at,updated_at,collaborator_ready,reviewer';
 const sum="COALESCE(SUM(share_cents),0)::int";
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
@@ -52,7 +52,7 @@ module.exports=async(req,res)=>{
    let changed;
    if(action==='remove_staff')changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators-$4::text,collaborator_ready=false,updated_at=now() WHERE id=$1 AND (assignee=$2 OR $5::boolean) AND test=$3 AND status='claimed' AND jsonb_exists(collaborators,$4) RETURNING id",[id,a.id,test,target,a.founder]);
    else if(action==='accept_invite')changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators||jsonb_build_object($2::text,'accepted'),collaborator_ready=false,updated_at=now() WHERE id=$1 AND test=$3 AND status='claimed' AND collaborators->>($2::text)='pending' AND category=ANY($4::text[]) RETURNING id",[id,a.id,test,a.claims]);
-   else changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators-$2::text,collaborator_ready=false,status=CASE WHEN status='submitted' THEN 'claimed' ELSE status END,updated_at=now() WHERE id=$1 AND test=$3 AND status IN ('claimed','submitted','held') AND collaborators->>($2::text)=$4 RETURNING id",[id,a.id,test,action==='decline_invite'?'pending':'accepted']);
+   else changed=await q.query("UPDATE nx_staff_orders SET collaborators=collaborators-$2::text,collaborator_ready=false,status=CASE WHEN status='submitted' THEN 'claimed' ELSE status END,updated_at=now() WHERE id=$1 AND test=$3 AND status='claimed' AND reviewer IS NULL AND collaborators->>($2::text)=$4 RETURNING id",[id,a.id,test,action==='decline_invite'?'pending':'accepted']);
    if(!changed.length)return c.fail(res,409,'Invitation or assignment unavailable');
    const log=await audit.deliver('claim',({'accept_invite':'Staff invitation accepted','decline_invite':'Staff invitation declined','remove_staff':'Collaborator removed','leave_shared':'Collaborator left'})[action],{'Order reference':audit.ref(id),'Staff member':target,'Action by':a.id},{test});
    return res.json({ok:true,warning:log.ok?'Assignment updated and logged.':'Assignment updated; Discord log failed: '+log.error});
@@ -60,7 +60,7 @@ module.exports=async(req,res)=>{
   let rows=[];
   if(action==='confirm_contribution')rows=await q.query("UPDATE nx_staff_orders SET collaborator_ready=true,updated_at=now() WHERE id=$1 AND test=$3 AND status='claimed' AND collaborators->>($2::text)='accepted' AND category=ANY($4::text[]) AND NOT collaborator_ready RETURNING id",[id,a.id,test,a.claims]);
   else if(action==='claim')rows=await q.query("UPDATE nx_staff_orders SET assignee=$2,status='claimed',updated_at=now() WHERE id=$1 AND test=$3 AND status='open' AND category=ANY($4::text[]) RETURNING id",[id,a.id,test,a.claims]);
-  else if(action==='release'||action==='unclaim')rows=await q.query("UPDATE nx_staff_orders SET assignee=NULL,collaborators='{}'::jsonb,collaborator_ready=false,reviewer=NULL,status='open',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status IN ('claimed','submitted','held') RETURNING id",[id,a.id,test]);
+  else if(action==='release'||action==='unclaim')rows=await q.query("UPDATE nx_staff_orders SET assignee=NULL,collaborators='{}'::jsonb,collaborator_ready=false,reviewer=NULL,status='open',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' AND reviewer IS NULL RETURNING id",[id,a.id,test]);
   else if(action==='submit')rows=await q.query("UPDATE nx_staff_orders SET status='submitted',updated_at=now() WHERE id=$1 AND assignee=$2 AND test=$3 AND status='claimed' AND category=ANY($4::text[]) AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(collaborators) WHERE value='pending') AND (collaborators='{}'::jsonb OR collaborator_ready) RETURNING id",[id,a.id,test,a.claims]);
   else if(['approve','hold','return_work','payout_approve','payout_reject','payout_paid'].includes(action)){
    if(!a.review)return c.fail(res,403,'Reviewer role required');
