@@ -7,6 +7,7 @@ module.exports=async(req,res)=>{
  try{
  if(!['GET','POST'].includes(req.method))return c.fail(res,405,'Method not allowed');
  if(!o.enabled())return c.fail(res,503,'Owner workspace is not configured');
+ if(req.method==='POST'&&req.query?.view==='loa_discord')return await require('../lib/loa-discord').handle(req,res);
  const u=await c.authorizedSession(req);if(!u)return c.fail(res,401,'Sign in with an eligible Discord account');
  const owner=await o.founder(u),q=o.db(),b=req.body||{};
  if(req.method==='POST'&&req.headers.origin!==c.origin())return c.fail(res,403,'Invalid origin');
@@ -19,9 +20,9 @@ module.exports=async(req,res)=>{
  const reason=typeof b.reason==='string'?b.reason.trim():'';
  if(!date(b.starts)||!date(b.ends)||b.ends<b.starts||b.starts<studioToday()||Date.parse(b.ends)-Date.parse(b.starts)>366*86400000||!reason||reason.length>1000)return c.fail(res,400,'Choose a start date of today or later (New York time), an end date on or after the start date, and a reason of 1–1,000 characters. Maximum duration: 366 days.');
  const rows=await q.query("INSERT INTO nx_loa(id,staff_id,starts,ends,reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id",[b.id,u.id,b.starts,b.ends,reason]);if(!rows.length)return c.fail(res,409,'Request already submitted');
- await audit.send('server','LOA requested',{'Staff member':u.id,'Reference':b.id},{key:'loa-create:'+b.id});return res.json({ok:true});
+ let logged=false;try{logged=await require('../lib/loa-discord').post(q,b.id,u,b)}catch{}return res.json({ok:true,warning:logged?'Leave request submitted.':'Leave request saved; Discord log unavailable.'});
  }
- if(b.action==='loa_cancel'){const rows=await q.query("UPDATE nx_loa SET status='cancelled',decided_at=now() WHERE id=$1 AND staff_id=$2 AND status='pending' RETURNING id",[b.id,u.id]);if(!rows.length)return c.fail(res,409,'Request cannot be cancelled');return res.json({ok:true})}
+ if(b.action==='loa_cancel'){const rows=await q.query("UPDATE nx_loa SET status='cancelled',decided_at=now() WHERE id=$1 AND staff_id=$2 AND status='pending' RETURNING id",[b.id,u.id]);if(!rows.length)return c.fail(res,409,'Request cannot be cancelled');await require('../lib/loa-discord').sync(q,b.id,'cancelled',u.id);return res.json({ok:true})}
  return c.fail(res,400,'Unknown action');
  }
  if(!owner){if(u.provider)return c.fail(res,403,'Sign in with your Founder Discord account. Google sign-in does not grant staff access.');try{await c.memberForSession(u)}catch(e){const reason=e.discordStatus===401?'Bot token rejected':e.discordStatus===403?'Bot lacks server or channel access':e.discordStatus===404?'Bot cannot find the Order Logs channel or your member record':e.discordStatus===0?'Bot token missing':'Could not verify the Founder role in the Order Logs server';return c.fail(res,503,'Discord verification unavailable: '+reason+'. Check bot configuration.')}return c.fail(res,403,'Founder role required');}
@@ -111,9 +112,7 @@ module.exports=async(req,res)=>{
  if(!uuid(b.id))return c.fail(res,400,'Invalid LOA ID');const note=typeof b.note==='string'?b.note.trim():'';
  if(note.length>500)return c.fail(res,400,'Decision note too long');
  const next=b.action==='loa_approve'?'approved':'denied';
- const rows=await q.query("WITH changed AS (UPDATE nx_loa SET status=$3,reviewer=$2,decision_note=$4,decided_at=now() WHERE id=$1 AND status='pending' AND staff_id<>$2 RETURNING staff_id), event AS (INSERT INTO nx_owner_events(actor,target,action,reason) SELECT $2,staff_id,$5,$4 FROM changed) SELECT staff_id FROM changed",[b.id,u.id,next,note,b.action]);
- if(!rows.length)return c.fail(res,409,'Request already reviewed or belongs to you');
- await audit.send('server','LOA '+next,{'Staff member':rows[0].staff_id,'Founder':u.id,'Reference':b.id},{key:next+':'+b.id});return res.json({ok:true});
+ if(!await require('../lib/loa-discord').decide(q,b.id,u.id,next,note))return c.fail(res,409,'Request already reviewed or belongs to you');return res.json({ok:true});
  }
  return c.fail(res,400,'Unknown action');
  }catch(e){console.error('Owner operation failed',e.code||e.name);return c.fail(res,503,'Owner service temporarily unavailable')}
