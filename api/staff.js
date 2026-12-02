@@ -23,14 +23,14 @@ module.exports=async(req,res)=>{
    const payouts=await q.query("SELECT id,amount_cents,status,created_at,updated_at FROM nx_staff_payouts WHERE test=$1 AND staff_id=$2 ORDER BY created_at DESC LIMIT 100",[test,a.id]);
    const review=a.review?await q.query("SELECT "+orderFields+",assignee,checkout_id,collaborators FROM nx_staff_orders WHERE test=$1 AND status IN ('submitted','held') AND assignee<>$2 AND COALESCE(collaborators->>($2::text),'')<>'accepted' ORDER BY updated_at LIMIT 100",[test,a.id]):[];
    const reviewPayouts=a.review?await q.query("SELECT id,staff_id,amount_cents,status,created_at FROM nx_staff_payouts WHERE test=$1 AND staff_id<>$2 AND status IN ('requested','approved') ORDER BY created_at LIMIT 100",[test,a.id]):[];
-   return res.json({name:a.name,test,claims:a.claims,canReview:a.review,open,mine,shared,invites,payouts,review,reviewPayouts,balance:{...balance,available:Math.max(0,balance.earned-balance.reserved-balance.paid)}});
+   return res.json({name:a.name,test,claims:a.claims,canReview:a.review,founder:a.founder,open,mine,shared,invites,payouts,review,reviewPayouts,balance:{...balance,available:Math.max(0,balance.earned-balance.reserved-balance.paid)}});
   }
   if(action==='request'){
    const amount=req.body.amount;if(!Number.isSafeInteger(amount)||amount<1||amount>100000000)return c.fail(res,400,'Enter a valid amount in cents');
-   const result=await q.query("INSERT INTO nx_staff_payouts(id,staff_id,amount_cents,test) SELECT $1,$2,$3,$4 WHERE $3 <= (SELECT "+sum+" FROM nx_staff_earning_shares WHERE staff_id=$2 AND test=$4 AND earned)-(SELECT COALESCE(SUM(amount_cents),0) FROM nx_staff_payouts WHERE staff_id=$2 AND test=$4 AND status IN ('requested','approved','paid')) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),a.id,amount,test]);
+   const result=await q.query("INSERT INTO nx_staff_payouts(id,staff_id,amount_cents,test) SELECT $1::text,$2::text,$3::integer,$4::boolean WHERE $3::integer <= (SELECT "+sum+" FROM nx_staff_earning_shares WHERE staff_id=$2 AND test=$4 AND earned)-(SELECT COALESCE(SUM(amount_cents),0) FROM nx_staff_payouts WHERE staff_id=$2 AND test=$4 AND status IN ('requested','approved','paid')) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),a.id,amount,test]);
    if(!result.length)return c.fail(res,409,'Insufficient approved earnings or an active request already exists');
-   await audit.send('deposit','Deposit requested',{'Staff member':a.id,'Amount':audit.money(amount),'Request':result[0].id},{test,key:'deposit-request:'+result[0].id});
-   return res.json({ok:true});
+   const logged=await audit.send('deposit','Deposit requested',{'Staff member':a.id,'Amount':audit.money(amount),'Request':result[0].id},{test,key:'deposit-request:'+result[0].id});
+   return res.json({ok:true,warning:logged?'Deposit request submitted for leadership review.':'Deposit request saved; Discord audit delivery was unavailable.'});
   }
   if(typeof id!=='string'||id.length>150)return c.fail(res,400,'Invalid record');
   if(['preview_invite','invite_staff','retry_invite','accept_invite','decline_invite','remove_staff','leave_shared'].includes(action)){
