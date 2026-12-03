@@ -39,6 +39,16 @@ module.exports=async(req,res)=>{
  const completions=await q.query("SELECT kind,order_id,test,completed_at,message FROM nx_order_completions WHERE (kind='project' AND order_id=ANY($1::text[])) OR (kind='store' AND order_id=ANY($2::text[]))",[customers.map(x=>x.id),storeOrders.map(x=>x.checkout_id)]);for(const r of customers)r.completion=completions.find(x=>x.kind==='project'&&x.order_id===r.id&&x.test===r.test)||null;for(const r of storeOrders)r.completion=completions.find(x=>x.kind==='store'&&x.order_id===r.checkout_id&&x.test===r.test)||null;
  const corrections=await q.query("SELECT target,reason,created_at FROM nx_owner_events WHERE action='monthly_correction' AND target=ANY($1::text[]) ORDER BY created_at DESC",[work.map(w=>String(w.id))]);for(const row of [...customers,...storeOrders])for(const w of row.assignments)w.corrections=corrections.filter(x=>x.target===String(w.id));await require('../lib/order-notices').decorateRows(q,'project',customers);await require('../lib/order-notices').decorateRows(q,'store',storeOrders);return res.json({name:u.name,viewerId:u.id,accounts,stats,loa,events,customers,storeOrders,deposits,openAssignments,test:require('../lib/staff').mode()});
  }
+ if(['deposit_accept','deposit_deny'].includes(b.action)){
+ const test=require('../lib/staff').mode(),accept=b.action==='deposit_accept',reason=typeof b.reason==='string'?b.reason.trim():'';
+ if(!uuid(b.id)||b.confirmed!==true||(!accept&&!reason)||reason.length>500)return c.fail(res,400,'Confirm the decision and provide a denial reason when required');
+ const [request]=await q.query("SELECT staff_id FROM nx_staff_payouts WHERE id=$1 AND test=$2 AND status='requested'",[b.id,test]);if(!request)return c.fail(res,409,'Request already decided or unavailable');
+ if(request.staff_id===u.id&&!test)return c.fail(res,403,'Independent review required for live deposits');
+ const [row]=await q.query("UPDATE nx_staff_payouts SET status=$3,reviewer=$4,updated_at=now() WHERE id=$1 AND test=$2 AND status='requested' AND (staff_id<>$4 OR test=true) RETURNING id,staff_id,amount_cents,status",[b.id,test,accept?'approved':'rejected',u.id]);if(!row)return c.fail(res,409,'Request already decided');
+ await q.query("INSERT INTO nx_owner_events(actor,target,action,reason) VALUES($1,$2,$3,$4)",[u.id,row.id,b.action,reason||'Founder confirmed balance and refund review; no transfer']);
+ const log=await audit.deliver('deposit',accept?'Deposit approved':'Deposit denied',{'Staff member':'<@'+row.staff_id+'>','Amount':audit.money(row.amount_cents),[accept?'Approved by':'Denied by']:'<@'+u.id+'>','Request':row.id,'Reason':reason||undefined,'Transfer':'Not sent'},{test,color:accept?0x248046:0xda373c,key:'deposit-decision:'+row.id});
+ return res.json({ok:true,warning:(accept?'Deposit approved. No funds transferred.':'Deposit denied.')+(log.ok?' Discord log confirmed.':' Discord log not confirmed; review audit history.')});
+ }
  if(b.action==='monthly_correction'){
  const mode=require('../lib/staff').mode(),id=b.id,kind=b.kind,note=typeof b.note==='string'?b.note.trim():'';
  if(!['project','store'].includes(kind)||typeof id!=='string'||(kind==='project'?!uuid(id):!/^cs_[a-zA-Z0-9_]{1,200}$/.test(id))||!note||note.length>500)return c.fail(res,400,'Enter a valid monthly service correction (maximum 500 characters)');
