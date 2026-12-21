@@ -5,27 +5,47 @@ const call=async(action,body)=>{const r=await fetch('/api/shop?action='+action,b
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
 function msg(s){if($('#message'))$('#message').textContent=s}
 function node(tag,text){const el=document.createElement(tag);el.textContent=text;return el}
-let items=[];
+let items=[],catalogReady=false;
+const serviceIcons={web:'globe',web_advanced:'globe',bot:'bot',app:'code',design:'palette',web_hosting:'server',advanced_hosting:'server',bot_hosting:'bot',app_hosting:'server',maintenance:'wrench',maintenance_plus:'wrench'};
+const kindLabel={development:'One-time development',hosting:'Monthly hosting',maintenance:'Monthly maintenance'};
+function link(label,href,cls,icon){const a=node('a',label);a.href=href;a.className=cls;if(icon)a.dataset.serviceIcon=icon;return a}
+
 function cartError(ids){const a=ids.map(id=>items.find(i=>i.id===id));if(a.some(i=>!i||!i.available))return 'Remove unavailable services from your cart.';for(const k of ['development','hosting','maintenance'])if(a.filter(i=>i.kind===k).length>1)return 'Choose one '+k+' option per checkout.';const d=a.find(i=>i.kind==='development'),h=a.find(i=>i.kind==='hosting');if(d&&h&&d.hosting!==h.id)return 'Choose hosting that matches your project.';if(d?.id==='bot'&&h?.id!=='bot_hosting')return 'Discord bot development requires monthly bot hosting.';if(d?.id==='design'&&a.length>1)return 'Design is a standalone service.';return ''}
 function draw(){
- const root=$('#products')||$('#cart');if(!root)return;
+ const root=$('#products')||$('#cart');if(!root||!catalogReady)return;
  root.replaceChildren();
  if($('#products'))for(const [kind,title] of [['development','Development · one-time'],['hosting','Hosting · monthly'],['maintenance','Maintenance · optional monthly']]){
- const filter=$('#category')?.value||'all',query=($('#search-products')?.value||'').trim().toLowerCase();const matches=items.filter(x=>x.kind===kind&&(filter==='all'||filter===kind)&&(!query||(x.name+' '+x.description).toLowerCase().includes(query)));if(!matches.length)continue;const section=document.createElement('div');section.className='grid product-group';const heading=node('h3',title);heading.style.gridColumn='1 / -1';section.append(heading);section.style.gridColumn='1 / -1';
+ const filter=$('#category')?.value||'all',query=($('#search-products')?.value||'').trim().toLowerCase();const matches=items.filter(x=>x.kind===kind&&(filter==='all'||filter===kind)&&(!query||(x.name+' '+x.description).toLowerCase().includes(query)));if(!matches.length)continue;const section=document.createElement('div');section.className='product-group group-'+kind;const heading=node('h3',title);heading.dataset.serviceIcon=({development:'code',hosting:'server',maintenance:'wrench'})[kind];const head=node('div','');head.className='group-heading';head.append(heading,node('p',({development:'Choose one project to get started.',hosting:'Select a compatible plan to keep your project online.',maintenance:'Add optional ongoing care for your project.'})[kind]));section.append(head);
  for(const i of matches)section.append(card(i,true));root.append(section)
- }else for(const id of cart){const i=items.find(x=>x.id===id)||{id,name:'Unavailable service',description:'Remove this item to continue.'};root.append(card(i,false))}
+  }else{
+ const count=$('#cart-item-count');if(count)count.textContent=cart.length+' '+(cart.length===1?'service':'services');
+ if(!cart.length){const empty=node('div','');empty.className='cart-empty';const title=node('h3','Your cart is empty');title.dataset.serviceIcon='shopping-cart';empty.append(title,node('p','Find a service in the shop or configure a project of your own.'),link('Browse services','/store','button','shopping-bag'),link('Build a custom project','/builder','outline-action','code'));root.append(empty)}
+ else for(const id of cart){const i=items.find(x=>x.id===id)||{id,name:'Unavailable service',description:'Remove this item to continue.'};root.append(card(i,false))}
+ }
  if($('#products')&&!root.children.length)root.append(node('p','No services match your search.'));const chosen=items.filter(i=>cart.includes(i.id)&&i.available),once=chosen.filter(i=>!i.monthly).reduce((a,i)=>a+i.amount,0),monthly=chosen.filter(i=>i.monthly).reduce((a,i)=>a+i.amount,0);
- if($('#store-lines')){const r=$('#store-lines');r.replaceChildren();if(!chosen.length)r.append(node('p','Your cart is empty.'));for(const i of chosen){const p=node('p',i.name+' — '+money(i.amount)+(i.monthly?'/mo':'')),b=node('button','Remove');b.className='remove-line';b.onclick=()=>{cart=cart.filter(id=>id!==i.id);save();draw()};p.append(b);r.append(p)}}
+ if($('#store-lines')){const r=$('#store-lines');r.replaceChildren();if(!cart.length)r.append(node('p','Your cart is empty.'));if(cart.length!==chosen.length)r.append(node('p','Review unavailable services in your cart.'));for(const i of chosen){const p=node('p',i.name+' — '+money(i.amount)+(i.monthly?'/mo':'')),b=node('button','Remove');b.className='remove-line';b.onclick=()=>{cart=cart.filter(id=>id!==i.id);save();draw()};p.append(b);r.append(p)}}
  if($('#total'))$('#total').textContent=money(once+monthly);
  if($('#once'))$('#once').textContent=money(once);
  if($('#monthly'))$('#monthly').textContent=money(monthly)+'/month';
- if($('#checkout')){$('#checkout').disabled=!cart.length||!!cartError(cart);msg(cart.length?cartError(cart):'Your cart is empty.')}
+ if($('#checkout')){$('#checkout').disabled=!cart.length||!!cartError(cart);msg(cart.length?cartError(cart):'')}
 }
-function card(i,store){const a=document.createElement('article'),b=node('button',store?(cart.includes(i.id)?'Added to cart':'Add to cart'):'Remove');b.className='button';b.disabled=store&&(!i.available||cart.includes(i.id));a.className='product-card';const price=node('p',i.available?money(i.amount)+(i.monthly?' / month':' one-time'):'Unavailable');price.className='product-price';a.append(node('h3',i.name),node('p',i.description),price,b);
- b.onclick=()=>{if(store){let next=[...cart,i.id];if(i.id==='bot'&&!next.includes('bot_hosting'))next.push('bot_hosting');const err=cartError(next);if(err){msg(err);return}cart=next;msg(i.name+' added.')}else cart=cart.filter(x=>x!==i.id);save();draw()};return a}
+function card(i,store){
+ const a=document.createElement('article'),b=node('button',store?(cart.includes(i.id)?'Added to cart':'Add to cart'):'Remove');
+ b.type='button';b.className=store?'button':'outline-action remove-service';b.disabled=store&&(!i.available||cart.includes(i.id));
+ b.dataset.serviceIcon=store?(cart.includes(i.id)?'check':'shopping-cart'):'x';
+ if(!store)b.setAttribute('aria-label','Remove '+i.name);
+ a.className=store?'product-card':'cart-service';
+ const details=node('div','');details.className='service-details';const label=node('span',kindLabel[i.kind]||'Unavailable');label.className='service-kind';
+ const title=node('h3',i.name);title.dataset.serviceIcon=serviceIcons[i.id]||'package';
+ const price=node('p',i.available?money(i.amount)+(i.monthly?' / month':' one-time'):'Unavailable');price.className='product-price';
+ const desc=node('p',i.description);details.append(label,title,desc);
+ if(i.id==='bot_hosting'&&cart.includes('bot')&&!store)details.append(node('p','Required for the Discord bot in this cart.'));
+ const actions=node('div','');actions.className='service-actions';actions.append(price,b);a.append(details,actions);
+ b.onclick=()=>{if(store){let next=[...cart,i.id];if(i.id==='bot'&&!next.includes('bot_hosting'))next.push('bot_hosting');const err=cartError(next);if(err){msg(err);return}cart=next;msg(i.name+' added.')}else cart=cart.filter(x=>x!==i.id);save();draw()};return a
+}
 async function render(){try{
  if(document.querySelector('.login-options')){try{const state=await call('session');if(state.signedIn){const next=new URLSearchParams(location.search).get('next');const safe=next&&next.length<6500&&(/^\/quote\?token=[A-Za-z0-9_.-]+$/.test(next)||['/cart','/cashier','/staff','/builder','/projects','/owner','/loa'].includes(next));if(safe&&(['/cart','/builder'].includes(next)||next.startsWith('/quote?'))&&state.provider!=='google')return;location.replace(safe?next:'/account');return;}}catch{}}
- if($('#products')||$('#cart')){items=await call('catalog');draw();if($('#cart-signin'))try{$('#cart-signin').hidden=(await call('session')).signedIn}catch{$('#cart-signin').hidden=false}}
+ if($('#products')||$('#cart')){items=await call('catalog');catalogReady=true;draw();if($('#cart-signin'))try{$('#cart-signin').hidden=(await call('session')).signedIn}catch{$('#cart-signin').hidden=false}}
  if($('#account')){
  let u;try{u=await call('account')}catch(e){if(e.status===401){location.replace('/login');return;}throw e}$('#account').textContent='Welcome, '+u.name;
  const operations=$('#operations-panel'),opsStatus=$('#operations-status');
@@ -55,6 +75,6 @@ async function render(){try{
 
  }}
  if($('#confirmation')){const id=new URLSearchParams(location.search).get('session_id');if(!id){msg('No payment session supplied.');return}const s=await call('confirm',{id});if(!s.paid){msg('Payment not confirmed.');return}$('#confirmation').classList.add('confirmed');$('#confirmation').textContent='✓';$('#headline').textContent=s.test?'Test payment confirmed':'Payment confirmed';msg((s.test?'Test mode — no Discord role granted.':s.provider==='google'?(s.verified?'Payment confirmed. Verified Client role active on your registered Discord.':'Payment confirmed. Your billing is available in your Google account.'):s.verified?'Your Verified Client role is active.':'Payment confirmed. Role assignment pending; contact support or reload.')+(s.subscription?' Monthly billing is managed in your dashboard.':''));cart=[];save()}
- }catch(e){msg(e.message)}}
+ }catch(e){msg(e.message);if(!catalogReady){const root=$('#products')||$('#cart');if(root){root.replaceChildren(node('p','Services could not be loaded. Refresh the page to try again.'));}}}}
 if(document.querySelector('.login-options')){const next=new URLSearchParams(location.search).get('next');if(next&&(/^\/quote\?token=[A-Za-z0-9_.-]+$/.test(next)||['/cart','/cashier','/staff','/builder','/projects','/owner','/loa'].includes(next)))for(const link of document.querySelectorAll('.login-options a')){const url=new URL(link.href);url.searchParams.set('next',next);link.href=url.toString()}}
 if($('#category')){const initial=new URLSearchParams(location.search).get('category');let saved={};try{saved=JSON.parse(sessionStorage.getItem('nx_store_view')||'{}')}catch{}const category=initial||saved.category;if(['all','development','hosting','maintenance'].includes(category))$('#category').value=category;if(typeof saved.query==='string')$('#search-products').value=saved.query;const redraw=()=>{const url=new URL(location.href);url.searchParams.set('category',$('#category').value);history.replaceState(null,'',url);try{sessionStorage.setItem('nx_store_view',JSON.stringify({category:$('#category').value,query:$('#search-products').value}))}catch{}draw()};$('#category').onchange=redraw;$('#search-products').oninput=redraw}if($('#checkout'))$('#checkout').onclick=async()=>{const b=$('#checkout');b.disabled=true;try{const s=await call('checkout',{items:cart});location.assign(s.url)}catch(e){if(e.status===401||(e.status===403&&e.message.includes('Google sign-in'))){location.assign('/api/google-auth?start=1&next=%2Fcart');return}msg(e.message);b.disabled=false}};render();
