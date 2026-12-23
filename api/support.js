@@ -4,6 +4,8 @@ const snow=x=>typeof x==='string'&&/^\d{15,22}$/.test(x),uuid=x=>typeof x==='str
 const text=(x,min,max)=>typeof x==='string'&&x.trim().length>=min&&x.trim().length<=max?x.trim():null;
 const idOf=x=>typeof x==='string'?x:x?.id;
 const categories=['general','technical','billing','orders','partnerships','careers'];
+const departmentRoles=Object.freeze({general:'1575712283819245618',careers:'1575712283819245618',technical:'1575711781945475183',billing:'1575710149950177341',partnerships:'1575710149950177341',orders:'1575710149950177341'});
+function accessibleCategories(roles){return roles.includes(o.FOUNDER_ROLE)||roles.includes('1575709174904389794')?categories.slice():categories.filter(cat=>roles.includes(departmentRoles[cat]));}
 const orderSQL="SELECT 'project' AS kind,id::text AS order_id,checkout_id,project_name AS order_name,(quote->>'total')::int AS original_cents,owner_id,test FROM nx_projects WHERE paid_at IS NOT NULL AND checkout_id IS NOT NULL UNION ALL SELECT 'store',checkout_id,checkout_id,COALESCE('Shop order · #'||receipt_number,'Shop order'),amount_cents,owner_id,test FROM nx_store_receipts WHERE currency='usd'";
 const refundFields="id,kind,order_id,order_name,original_cents,requested_cents,approved_cents,reason,status,decision_note,created_at,updated_at,refunded_at";
 const deny=(res,status,message)=>c.fail(res,status,message);
@@ -64,9 +66,9 @@ async function bridge(req,res,q){
  const raw=JSON.stringify(b);if(raw.length>10000)return deny(res,413,'Too large');const expected=crypto.createHmac('sha256',secret).update('POST\n/support\n'+stamp+'\n'+raw).digest('hex');if(!/^[a-f0-9]{64}$/.test(sig)||!crypto.timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(expected,'hex')))return deny(res,403,'Forbidden');
  if(!await o.check({id:b.actor,issuedAt:Date.now()},false))return deny(res,403,'Account not permitted');
  let member;try{member=await c.member(b.actor)}catch(e){if(e.discordStatus===404)return deny(res,403,'Join the official Nexora server first');throw e}if(member?.user?.id!==b.actor||!Array.isArray(member.roles))return deny(res,403,'Join the official Nexora server first');
- const allowed=[o.FOUNDER_ROLE,'1575709174904389794',...String(c.E.NEXORA_SUPPORT_ROLE_IDS||'').split(',').map(x=>x.trim()).filter(snow)];
- const staff=member.roles.some(x=>allowed.includes(x)),founder=member.roles.includes(o.FOUNDER_ROLE);
+ const allowedCategories=accessibleCategories(member.roles),staff=allowedCategories.length>0,founder=member.roles.includes(o.FOUNDER_ROLE);
  if(b.action==='open'){
+  if(b.category==='orders')return deny(res,400,'Development orders must be submitted through the Orders page.');
   const body=text(b.body,20,1500);if(!categories.includes(b.category)||!body)return deny(res,400,'Choose a category and describe your issue (20–1500 characters).');
   const rows=await q.query("WITH opened AS (INSERT INTO nx_support_tickets(id,discord_id,category,opened_message_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id), saved AS (INSERT INTO nx_support_messages(id,ticket_id,actor,direction,body) SELECT $4,id,$2,'customer',$5 FROM opened RETURNING id) SELECT id FROM opened",[crypto.randomUUID(),b.actor,b.category,b.messageId,body]);
   if(!rows.length)return deny(res,409,'You already have an open ticket. Send a message to continue it.');
@@ -77,13 +79,13 @@ async function bridge(req,res,q){
   if(b.action==='status'){const messages=await q.query("SELECT direction,body,created_at FROM nx_support_messages WHERE ticket_id=$1 ORDER BY created_at DESC LIMIT 5",[t.id]);return res.json({ticket:{id:t.id,status:t.status,category:t.category},messages:messages.reverse()});}
   if(b.action==='close_mine'){await q.query("UPDATE nx_support_tickets SET status='closed',closed_at=now(),updated_at=now() WHERE id=$1 AND discord_id=$2 AND status IN ('open','claimed')",[t.id,b.actor]);return res.json({ok:true,id:t.id});}
   const body=text(b.body,1,1500);if(!body)return deny(res,400,'Send a text message of 1–1500 characters.');
-  const [saved]=await q.query("WITH msg AS (INSERT INTO nx_support_messages(id,ticket_id,actor,direction,body) SELECT $1,id,$2,'customer',$3 FROM nx_support_tickets WHERE id=$4 AND discord_id=$2 AND status IN ('open','claimed') ON CONFLICT DO NOTHING RETURNING ticket_id) UPDATE nx_support_tickets SET updated_at=now() FROM msg WHERE id=msg.ticket_id RETURNING id,assignee",[b.messageId,b.actor,body,t.id]);return res.json({ok:true,id:t.id,assignee:saved?.assignee||null});
+  const [saved]=await q.query("WITH msg AS (INSERT INTO nx_support_messages(id,ticket_id,actor,direction,body) SELECT $1,id,$2,'customer',$3 FROM nx_support_tickets WHERE id=$4 AND discord_id=$2 AND status IN ('open','claimed') ON CONFLICT DO NOTHING RETURNING ticket_id) UPDATE nx_support_tickets SET updated_at=now() FROM msg WHERE id=msg.ticket_id RETURNING id,assignee",[b.messageId,b.actor,body,t.id]);return res.json({ok:true,id:t.id,assignee:saved?.assignee||null,category:t.category});
  }
  if(!staff)return deny(res,403,'Support staff authorization required');
- if(b.action==='queue'){const tickets=await q.query("SELECT id,category,status,created_at,updated_at FROM nx_support_tickets WHERE status='open' OR (status='claimed' AND (assignee=$1 OR $2::boolean)) ORDER BY updated_at DESC LIMIT 20",[b.actor,founder]);return res.json({tickets});}
+ if(b.action==='queue'){const tickets=await q.query("SELECT id,category,status,created_at,updated_at FROM nx_support_tickets WHERE category=ANY($3::text[]) AND (status='open' OR (status='claimed' AND (assignee=$1 OR $2::boolean))) ORDER BY updated_at DESC LIMIT 20",[b.actor,founder,allowedCategories]);return res.json({tickets});}
  if(!uuid(b.id))return deny(res,400,'Invalid ticket ID');
- if(b.action==='claim'){const [r]=await q.query("UPDATE nx_support_tickets SET status='claimed',assignee=$2,updated_at=now() WHERE id=$1 AND status='open' AND discord_id<>$2 RETURNING id,discord_id",[b.id,b.actor]);if(!r)return deny(res,409,'Ticket already claimed, closed, or is your own');return res.json({ok:true,id:r.id,recipient:r.discord_id});}
- const [t]=await q.query("SELECT id,discord_id,category,status,assignee FROM nx_support_tickets WHERE id=$1 AND assignee=$2 AND discord_id<>$2 AND status='claimed'",[b.id,b.actor]);if(!t)return deny(res,403,'Claim this ticket before accessing its messages');
+ if(b.action==='claim'){const [r]=await q.query("UPDATE nx_support_tickets SET status='claimed',assignee=$2,updated_at=now() WHERE id=$1 AND status='open' AND discord_id<>$2 AND category=ANY($3::text[]) RETURNING id,discord_id",[b.id,b.actor,allowedCategories]);if(!r)return deny(res,409,'Ticket already claimed, closed, or is your own');return res.json({ok:true,id:r.id,recipient:r.discord_id});}
+ const [t]=await q.query("SELECT id,discord_id,category,status,assignee FROM nx_support_tickets WHERE id=$1 AND assignee=$2 AND discord_id<>$2 AND status='claimed' AND category=ANY($3::text[])",[b.id,b.actor,allowedCategories]);if(!t)return deny(res,403,'Claim this ticket before accessing its messages');
  if(b.action==='read'){const messages=await q.query("SELECT direction,body,created_at,delivered_at FROM nx_support_messages WHERE ticket_id=$1 ORDER BY created_at DESC LIMIT 10",[t.id]);return res.json({ticket:t,messages:messages.reverse()});}
  if(b.action==='reply'){
   const body=text(b.body,1,1500);if(!body)return deny(res,400,'Enter a message of 1–1500 characters.');
@@ -95,3 +97,4 @@ async function bridge(req,res,q){
  return deny(res,400,'Unknown ticket operation');
 }
 module.exports=async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!s.enabled()||!o.enabled()||!c.E.NEXORA_STAFF_DATABASE_URL)return deny(res,503,'Support workspace is not configured');const q=s.db();return req.query?.bridge==='ticket'?await bridge(req,res,q):await refund(req,res,q)}catch(e){if(e.code==='42P01')return deny(res,503,'Support database setup is pending. Please contact Nexora.');console.error('Support operation failed',e.code||e.name);return deny(res,503,'Support service temporarily unavailable. Please try again.')}};
+
