@@ -15,6 +15,7 @@ async function invoke(action,extra={}){
  roles=['1575712283819245618'];assert.equal((await invoke('queue')).code,200);assert.deepEqual(queries[0].args[2],['general','careers']);assert.match(queries[0].sql,/category=ANY/);
  roles=['1575710149950177341'];await invoke('claim',{id});assert.deepEqual(queries[0].args[2],['billing','orders','partnerships']);assert.match(queries[0].sql,/category=ANY/);
  roles=['1575711781945475183'];await invoke('read',{id});assert.deepEqual(queries[0].args[2],['technical']);assert.match(queries[0].sql,/category=ANY/);
+ roles=['1575712283819245618'];assert.equal((await invoke('claim',{id,category:'billing'})).code,403);assert.equal(queries.length,0);assert.equal((await invoke('claim',{id,category:'careers'})).code,403);assert.match(queries[0].sql,/SELECT category/);
  roles=['1575708568110501958'];await invoke('queue');assert.equal(queries[0].args[2].length,6);
  roles=['unrelated'];assert.equal((await invoke('queue')).code,403);assert.equal(queries.length,0);
  assert.equal((await invoke('open',{category:'orders',body:'Professional description of order'})).code,400);assert.equal(queries.length,0);
