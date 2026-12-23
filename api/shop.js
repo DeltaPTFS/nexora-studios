@@ -90,7 +90,7 @@ module.exports=async(req,res)=>{
  if(!require('../lib/projects').verifiedEmail(u))return c.fail(res,403,'Verified Google sign-in required to place an order');
  let rows,q=null;
  if(req.body?.quote!==undefined){q=quoteFrom(req.body.quote);if(!q)return c.fail(res,400,'Quote is invalid or expired');rows=q.rows;}
- else{const ids=req.body?.items,err=items.validate(ids);if(err)return c.fail(res,400,err);rows=ids.map(id=>({id,quantity:1}));}
+ else{return c.fail(res,409,'Place your order in the Orders workspace so staff can review your brief.');}
  const selected=rows.map(r=>items.find(i=>i.id===r.id)),monthly=selected.some(i=>i.monthly);
  const p=new URLSearchParams({mode:monthly?'subscription':'payment',success_url:c.origin()+'/success?session_id={CHECKOUT_SESSION_ID}',cancel_url:c.origin()+'/cart',client_reference_id:u.id,['metadata['+identityKey(u)+']']:u.id,'metadata[studio]':'nexora','automatic_tax[enabled]':'false'});
  for(let n=0;n<selected.length;n++){const pr=await getPrice(selected[n]);if(!pr)return c.fail(res,409,'Product unavailable');p.set('line_items['+n+'][price]',pr.id);p.set('line_items['+n+'][quantity]',String(rows[n].quantity))}
