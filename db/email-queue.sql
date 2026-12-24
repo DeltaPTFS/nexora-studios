@@ -1,0 +1,3 @@
+-- Additive migration, safe to run again. Existing notification history is retained.
+ALTER TABLE nx_order_notices ADD COLUMN IF NOT EXISTS email_payload jsonb, ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz, ADD COLUMN IF NOT EXISTS email_attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS email_lease_until timestamptz, ADD COLUMN IF NOT EXISTS email_uncertain_since timestamptz, ADD COLUMN IF NOT EXISTS email_provider_id text;
+CREATE INDEX IF NOT EXISTS nx_order_notices_pending_email ON nx_order_notices(next_attempt_at) WHERE channel='email' AND status='sending' AND email_payload IS NOT NULL;
