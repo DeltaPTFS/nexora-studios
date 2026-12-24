@@ -18,9 +18,9 @@ module.exports=async(req,res)=>{
  if(!c.E.GOOGLE_CLIENT_ID||!c.E.GOOGLE_CLIENT_SECRET||!c.E.SITE_URL||!(c.E.SESSION_SECRET?.length>=32))return c.fail(res,503,'Google sign-in is not configured yet.');
  const redirect=c.origin()+'/api/google-auth';
  if(req.query.start==='1'){
- if(req.query.switch!=='1'){const current=await c.authorizedSession(req);if(current?.provider==='google'&&current.email)return res.redirect(303,nextPath(req.query.next));}
+ const current=await c.authorizedSession(req),unified=require('../lib/unified-account');if(req.query.switch!=='1'&&current?.provider==='google'&&current.email)return res.redirect(303,nextPath(req.query.next));const pair=current&&!current.provider&&require('../lib/discord-links').enabled()?unified.binding(current):null;
  const state=token(),nonce=token(),verifier=token();
- res.setHeader('Set-Cookie',c.set('nx_google_state',c.seal({state,nonce,verifier,next:nextPath(req.query.next),exp:Date.now()+600000}),600));
+ res.setHeader('Set-Cookie',c.set('nx_google_state',c.seal({state,nonce,verifier,next:nextPath(req.query.next),pair,exp:Date.now()+600000}),600));
  const q=new URLSearchParams({client_id:c.E.GOOGLE_CLIENT_ID,redirect_uri:redirect,response_type:'code',scope:'openid email profile',state,nonce,code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'select_account'});
  return res.redirect(302,'https://accounts.google.com/o/oauth2/v2/auth?'+q);
  }
@@ -31,7 +31,8 @@ module.exports=async(req,res)=>{
  const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error('Google token request failed');
  const p=await verify((await r.json()).id_token,s.nonce);
  const name=typeof p.name==='string'?p.name.slice(0,100):'Google customer';
- const identity={id:'google_'+p.sub,provider:'google',name,...(p.email_verified===true&&typeof p.email==='string'&&p.email.length<=254?{email:p.email}:{}),issuedAt:Date.now(),exp:Date.now()+2592000000};if(String(c.E.NEXORA_OWNER_ENABLED||'').trim().toLowerCase()==='true'&&!await require('../lib/owner').check(identity)){res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session','',0)]);return c.fail(res,403,'This website account is banned. Contact support.')}res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal(identity),2592000)]);
+ const identity={id:'google_'+p.sub,provider:'google',name,...(p.email_verified===true&&typeof p.email==='string'&&p.email.length<=254?{email:p.email}:{}),issuedAt:Date.now(),exp:Date.now()+2592000000};if(String(c.E.NEXORA_OWNER_ENABLED||'').trim().toLowerCase()==='true'&&!await require('../lib/owner').check(identity)){res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session','',0)]);return c.fail(res,403,'This website account is banned. Contact support.')}const unified=require('../lib/unified-account');if(s.pair){const current=await c.authorizedSession(req);if(!unified.sameSession(current,s.pair))return res.redirect(303,'/account?link=expired');if(!unified.verified(identity))return res.redirect(303,'/account?link=unverified');if(!await require('../lib/discord-links').link(identity.id,current.id))return res.redirect(303,'/account?link=conflict');await unified.remember(identity);try{await require('../lib/discord-links').verifyHistory(identity.id)}catch{}return res.redirect(303,'/account?link=linked');}await unified.remember(identity);res.setHeader('Set-Cookie',[c.set('nx_google_state','',0),c.set('nx_session',c.seal(identity),2592000)]);
  return res.redirect(303,nextPath(s.next));
  }catch{return c.fail(res,503,'Google sign-in temporarily unavailable')}
 };
+

@@ -28,24 +28,24 @@ async function verifyRefund(row,refundID){
 }
 async function refund(req,res,q){
  const u=await c.authorizedSession(req);if(!u)return deny(res,401,'Sign in first');
- const test=s.mode(),founder=await o.founder(u),b=req.body||{};
+ const test=s.mode(),founder=await o.founder(u),b=req.body||{},ids=(await require('../lib/unified-account').resolve(u)).ids;
  if(req.method==='GET'){
-  const orders=await q.query('SELECT kind,order_id,order_name,original_cents FROM ('+orderSQL+') p WHERE owner_id=$1 AND test=$2 AND original_cents>0 ORDER BY order_name LIMIT 100',[u.id,test]);
-  const own=await q.query('SELECT '+refundFields+' FROM nx_refund_requests WHERE owner_id=$1 AND test=$2 ORDER BY created_at DESC LIMIT 100',[u.id,test]);
+  const orders=await q.query('SELECT kind,order_id,order_name,original_cents FROM ('+orderSQL+') p WHERE owner_id=ANY($1::text[]) AND test=$2 AND original_cents>0 ORDER BY order_name LIMIT 100',[ids,test]);
+  const own=await q.query('SELECT '+refundFields+' FROM nx_refund_requests WHERE owner_id=ANY($1::text[]) AND test=$2 ORDER BY created_at DESC LIMIT 100',[ids,test]);
   const queue=founder?await q.query('SELECT '+refundFields+',checkout_id FROM nx_refund_requests WHERE test=$1 ORDER BY created_at DESC LIMIT 100',[test]):[];
   return res.json({orders,own,queue,founder,test});
  }
  if(req.method!=='POST'||req.headers.origin!==c.origin())return deny(res,403,'Invalid origin or method');
  if(b.action==='request'){
   const reason=text(b.reason,20,2000);if(!reason||!['project','store'].includes(b.kind)||typeof b.orderId!=='string'||b.orderId.length>120||!Number.isSafeInteger(b.amount)||b.amount<=0)return deny(res,400,'Enter a valid order, refund amount and reason (20–2000 characters).');
-  const [order]=await q.query('SELECT * FROM ('+orderSQL+') p WHERE kind=$1 AND order_id=$2 AND owner_id=$3 AND test=$4',[b.kind,b.orderId,u.id,test]);if(!order||b.amount>order.original_cents)return deny(res,400,'Order unavailable or amount exceeds the initial payment');
-  const [r]=await q.query("INSERT INTO nx_refund_requests(id,owner_id,kind,order_id,checkout_id,test,order_name,original_cents,requested_cents,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),u.id,order.kind,order.order_id,order.checkout_id,test,order.order_name||'Shop order',order.original_cents,b.amount,reason]);if(!r)return deny(res,409,'An active or completed refund already exists for this payment. Contact support for further adjustments.');
+  const [order]=await q.query('SELECT * FROM ('+orderSQL+') p WHERE kind=$1 AND order_id=$2 AND owner_id=ANY($3::text[]) AND test=$4',[b.kind,b.orderId,ids,test]);if(!order||b.amount>order.original_cents)return deny(res,400,'Order unavailable or amount exceeds the initial payment');
+  const [r]=await q.query("INSERT INTO nx_refund_requests(id,owner_id,kind,order_id,checkout_id,test,order_name,original_cents,requested_cents,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[crypto.randomUUID(),order.owner_id,order.kind,order.order_id,order.checkout_id,test,order.order_name||'Shop order',order.original_cents,b.amount,reason]);if(!r)return deny(res,409,'An active or completed refund already exists for this payment. Contact support for further adjustments.');
   await require('../lib/discord-audit').send('order','Refund requested',{'Refund reference':r.id,'Requested amount':require('../lib/discord-audit').money(b.amount)},{test,key:'refund-request:'+r.id,roles:[o.FOUNDER_ROLE]});return res.json({ok:true});
  }
  if(!uuid(b.id))return deny(res,400,'Invalid refund reference');
- if(b.action==='cancel'){const rows=await q.query("UPDATE nx_refund_requests SET status='cancelled',updated_at=now() WHERE id=$1 AND owner_id=$2 AND test=$3 AND status='requested' RETURNING id",[b.id,u.id,test]);return rows.length?res.json({ok:true}):deny(res,409,'Only pending requests can be cancelled');}
+ if(b.action==='cancel'){const rows=await q.query("UPDATE nx_refund_requests SET status='cancelled',updated_at=now() WHERE id=$1 AND owner_id=ANY($2::text[]) AND test=$3 AND status='requested' RETURNING id",[b.id,ids,test]);return rows.length?res.json({ok:true}):deny(res,409,'Only pending requests can be cancelled');}
  if(!founder)return deny(res,403,'Founder authorization required');
- const [row]=await q.query('SELECT * FROM nx_refund_requests WHERE id=$1 AND test=$2 AND owner_id<>$3',[b.id,test,u.id]);if(!row)return deny(res,404,'Refund not found or self-review prohibited');
+ const [row]=await q.query('SELECT * FROM nx_refund_requests WHERE id=$1 AND test=$2 AND NOT (owner_id=ANY($3::text[]))',[b.id,test,ids]);if(!row)return deny(res,404,'Refund not found or self-review prohibited');
  if(['approve','decline'].includes(b.action)){
   const note=text(b.note,10,2000),amount=b.action==='approve'?b.amount:null;
   if(!note||(b.action==='approve'&&(!Number.isSafeInteger(amount)||amount<=0||amount>row.requested_cents)))return deny(res,400,'Provide a decision explanation and a valid approved amount.');
@@ -98,4 +98,5 @@ async function bridge(req,res,q){
  return deny(res,400,'Unknown ticket operation');
 }
 module.exports=async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!s.enabled()||!o.enabled()||!c.E.NEXORA_STAFF_DATABASE_URL)return deny(res,503,'Support workspace is not configured');const q=s.db();return req.query?.bridge==='ticket'?await bridge(req,res,q):await refund(req,res,q)}catch(e){if(e.code==='42P01')return deny(res,503,'Support database setup is pending. Please contact Nexora.');console.error('Support operation failed',e.code||e.name);return deny(res,503,'Support service temporarily unavailable. Please try again.')}};
+
 
