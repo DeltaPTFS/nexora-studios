@@ -1,0 +1,8 @@
+'use strict';
+const assert=require('node:assert/strict'),Module=require('node:module'),old=Module._load;
+let mode='token',logs=[];
+const c={E:{DISCORD_CLIENT_ID:'test',DISCORD_CLIENT_SECRET:'test'},configured:()=>true,origin:()=>{if(mode==='origin')throw Error('private-url');return 'https://example.test'},cookie:()=>'',unseal:()=>({state:'state'}),set:()=>'',seal:()=>'',authorizedSession:async()=>{if(mode==='session')throw Error('private-secret');return null},discord:async()=>{throw Object.assign(Error('private-token'),{discordStatus:401})},fail:(res,code,error)=>res.status(code).json({error})};
+Module._load=function(n,...a){return n==='../lib/common'?c:old.call(this,n,...a)};
+const auth=require('../api/auth'),log=console.error;console.error=(...v)=>logs.push(v);
+async function run(query){const res={code:200,data:null,setHeader(){},status(n){this.code=n;return this},json(v){this.data=v;return this},redirect(n,url){this.code=n;this.data=url;return this}};await auth({method:'GET',headers:{},query},res);return res}
+(async()=>{let r=await run({action:'callback',state:'state',code:'code'});assert.equal(r.code,503);assert.equal(r.data.reference,'NX-D04');mode='origin';r=await run({switch:'1'});assert.equal(r.data.reference,'NX-D03');mode='session';r=await run({});assert.equal(r.data.reference,'NX-D11');assert(!JSON.stringify(logs).includes('private-'));mode='success';r=await run({switch:'1'});assert.equal(r.code,302);assert.match(r.data,/discord.com\/oauth2\/authorize/);log('PASS: safe diagnostic references, no sensitive error details, successful OAuth redirect')})().catch(e=>{log(e);process.exitCode=1});
