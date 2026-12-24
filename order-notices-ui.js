@@ -5,7 +5,7 @@ window.NexoraOrderNotice=function(row,send){
  const panel=el('div');panel.className='order-notice-panel';
  panel.style.cssText='display:grid;gap:12px;padding:16px;margin:16px 0 0;border:1px solid #33465b;border-radius:10px;background:#101923';
  const heading=el('h3','Customer notifications');heading.style.margin='0';panel.append(heading);
- const note=el('p',n.test?'Sandbox: delivery is restricted to configured test recipients.':'Send to the verified recipient recorded for this order.');note.style.margin='0';panel.append(note);
+ const note=el('p',n.test?'Sandbox: emails go to the recorded verified customer address; Discord DMs still use the configured test recipient.':'Send to the verified recipient recorded for this order.');note.style.margin='0';panel.append(note);
  const label=el('label','Notification type'),select=el('select');select.setAttribute('aria-label','Notification type');
  const placeholder=el('option','Choose a notification…');placeholder.value='';select.append(placeholder);
  for(const choice of n.choices||[]){const opt=el('option',choice.label);opt.value=choice.value;select.append(opt)}label.append(select);panel.append(label);
